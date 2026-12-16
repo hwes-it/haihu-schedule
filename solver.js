@@ -48,6 +48,7 @@ function deriveHomeroom(assignments){
 }
 let HR={...HOMEROOM};
 function setHomeroom(assignments){HR=deriveHomeroom(assignments);return HR}
+function currentHomeroom(){return HR}
 function lowHomerooms(){return new Set(CLASSES.filter(c=>GRADE[c[0]]<=2).map(c=>HR[c]))}
 function midHighHomerooms(){return new Set(CLASSES.filter(c=>GRADE[c[0]]>=3).map(c=>HR[c]))}
 function isSwimRun(run){
