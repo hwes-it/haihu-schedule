@@ -41,8 +41,24 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="exportBackup()">💾 匯出備份</button>
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
+<button style="background:#64748b" onclick="toggleRules()">📜 規則</button>
 <span id="status"></span>
-<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、主要是中高年級導師不要連續三節課（硬性衝突，低年級導師除外；科任老師連續三節只列提醒不算衝突；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節；四年級週四游泳固定安排列提醒）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。規則不寫死老師名字：導師身分依任教資料動態判斷（該班國語課老師），綁定課程老師依任教資料的科目/班級對應。建入資料僅為本學年參考範例，每學年可整批更換（教師任教資料頁籤編輯或匯入備份）。</small></div>
+<div id="rulesPanel" style="display:none;margin-top:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px">
+<b>📜 排課規則</b>
+<ul style="margin:8px 0;padding-left:22px;line-height:1.7">
+<li>一天 7 節：上午 4 節、下午第 5–7 節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午。</li>
+<li>先綁定再排課：創客（創課）、音樂特色課、本土語、資源班，四類都在「🔒 綁定課程」頁籤集中設定（班級順序、星期、起始節次、合班組合、資源班抽離鎖定），綁定好再自動排課。</li>
+<li>週二第 5 節全校固定：低年級樂活愛玩客、中高年級綜合。</li>
+<li>外師週二、三、五在校：單週低年級生活＋高年級美勞，雙週中高年級健康。</li>
+<li>自然 3 節中 2 節連堂，中年級用中年級自然教室、高年級用高年級自然教室，教室不衝堂；美勞 2 節連堂。</li>
+<li>音樂課固定星期三、四、五上午。</li>
+<li>四年級週四游泳：第 2 節體育、第 3、4 節導師課。</li>
+<li>低年級導師每天至少一堂科任課。</li>
+<li>中高年級導師不要連續三節課（硬性衝突，低年級導師除外；科任老師連續三節只列提醒不算衝突；午休算中斷，整潔活動不算休息，下午第 5–7 節連上也算連續三節；四年級週四游泳固定安排列提醒）。</li>
+<li>規則不寫死老師名字：導師身分依任教資料動態判斷（該班國語課老師），綁定課程老師依任教資料的科目／班級對應。</li>
+<li>建入資料僅為本學年參考範例，每學年可整批更換（教師任教資料頁籤編輯或匯入備份）。</li>
+</ul>
+</div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -50,13 +66,13 @@ small{color:#64748b}
 <button id="tabTeacher" onclick="setView('teacher')">各老師課表</button>
 <button id="tabAll" onclick="setView('all')">全校總表</button>
 <button id="tabData" onclick="setView('data')">教師任教資料（可編輯）</button>
-<button id="tabResource" onclick="setView('resource')">🔒 資源班先排</button>
+<button id="tabResource" onclick="setView('resource')">🔒 綁定課程</button>
 <button id="tabSub" onclick="setView('sub')">🔁 調代課</button>
 <select id="picker" onchange="render()"></select>
 </div>
 <div class="card gridwrap" id="view"></div>
 </main>
-<script src="data.js?v=9"></script><script src="solver.js?v=9"></script><script src="substitute.js?v=1"></script>
+<script src="data.js?v=10"></script><script src="solver.js?v=10"></script><script src="substitute.js?v=1"></script>
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
@@ -73,6 +89,9 @@ if(localStorage.getItem('haihu-schedule-version')!=='8'){
  localStorage.removeItem('haihu-schedule-result');
  localStorage.setItem('haihu-schedule-version','8');
 }
+let bindings=normBindings(JSON.parse(localStorage.getItem('haihu-schedule-bindings')||'null'));
+setBindings(bindings);
+function saveBindings(){localStorage.setItem('haihu-schedule-bindings',JSON.stringify(bindings))}
 let resourceLocks=[];
 try{resourceLocks=normLocks(JSON.parse(localStorage.getItem('haihu-schedule-resource-locks')||'[]'))}catch(e){resourceLocks=[]}
 function saveLocks(){localStorage.setItem('haihu-schedule-resource-locks',JSON.stringify(resourceLocks))}
@@ -80,6 +99,7 @@ function lockAt(cls,d,p){return resourceLocks.find(l=>l.cls===cls&&l.day===d&&l.
 let result=null,view='class';
 setHomeroom(assignments);
 const $=id=>document.getElementById(id);
+function toggleRules(){let p=$('rulesPanel');p.style.display=p.style.display==='none'?'block':'none'}
 function teachers(){return[...new Set(assignments.map(a=>a[0]))]}
 function setView(v){view=v;['Class','Teacher','All','Data','Resource','Sub'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
 
@@ -88,7 +108,7 @@ function fillPicker(){let p=$('picker');p.innerHTML='';
  items.forEach(x=>{let o=document.createElement('option');o.value=o.textContent=x;p.appendChild(o)});
  p.style.display=items.length?'':'none';}
 function runAuto(){$('status').textContent='排課中…';
- setTimeout(()=>{let b=autoSchedule(assignments,40,resourceLocks);result=b.result;
+ setTimeout(()=>{let b=autoSchedule(assignments,40,resourceLocks,bindings);result=b.result;
   $('status').textContent=`已排 ${result.placed.length} 節，未排 ${result.unplaced.length} 節`;
   $('issues').textContent=(b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突')+((b.warnings&&b.warnings.length)?('\n💡 提醒（不算衝突）'+b.warnings.length+' 處，詳見全校衝堂核對'):'');
   localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));
@@ -111,7 +131,7 @@ function conflicts(){let bad=new Set(),seen={};
   if(lockAt(c.cls,c.day,c.period)&&c.teacher!==currentHomeroom()[c.cls])bad.add(c);
   // 固定課程（音樂特色課/創客/本土語）被拖離固定時段
   let g=GRADE[c.cls[0]];
-  let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==='科創學堂'&&g>=5)||(c.subj==='本土語'&&g>=2);
+  let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==='科創學堂'&&bindings.maker.classes.includes(c.cls))||(c.subj==='本土語'&&bindings.native.gradePeriod[g]>0);
   if(isFixedCourse&&!fixedSet.has(c.cls+'|'+c.day+'|'+c.period+'|'+normSubj(c.subj)))bad.add(c);
  });
  // 固定時段被其他課占用（固定課被拖走後留下的格子也標紅）
@@ -158,13 +178,13 @@ function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return
  let ad=a.day,ap=a.period;a.day=+dst.day;a.period=+dst.period;
  if(b){b.day=ad;b.period=ap}
  result.grid={};result.placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
- let iss=validate(result,assignments,resourceLocks);let warns=validateWarnings(result,assignments);
+ let iss=validate(result,assignments,resourceLocks,bindings);let warns=validateWarnings(result,assignments);
  $('issues').textContent=(iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突')+(warns.length?('\n'+warns.join('\n')):'');
  localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));render();}
 
 function runCheck(){
  if(!result){alert('請先自動排課');return}
- const issues=checkAll(result,assignments,resourceLocks);
+ const issues=checkAll(result,assignments,resourceLocks,bindings);
  const warnings=checkWarnings(result,assignments);
  let panel=$('checkPanel');let h='';
  if(!issues.length){h+='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、中高年級導師無連續三節課（低年級導師除外）、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
@@ -185,11 +205,35 @@ function jumpTo(cls,day,period){
 function render(){
  if(view==='sub'){renderSub();return;}
  if(view==='resource'){
-  let dayOpts=['一','二','三','四','五'].map((d,i)=>`<option value="${i}">星期${d}</option>`).join('');
+  const dayOpts=sel=>['一','二','三','四','五'].map((d,i)=>`<option value="${i}"${i===sel?' selected':''}>星期${d}</option>`).join('');
+  const perOpts=sel=>[1,2,3,4,5,6,7].map(p=>`<option value="${p}"${p===sel?' selected':''}>第${p}節</option>`).join('');
+  const slotText=(day,start,names)=>names.map((x,i)=>`${x} 週${'一二三四五'[day]}第${start+i}節`).join('、');
+  let h='<h2>🔒 綁定課程（先綁定，再排全校課）</h2><p>創客、音樂特色課、本土語、資源班四類先綁定課程都在這裡設定：改星期、起始節次、班級順序或合班組合，按「儲存綁定設定」後重新「自動排課」，全校課表與衝堂核對就依新綁定。設定存這台瀏覽器，匯出備份一併包含。</p>';
+  // 1 創客
+  h+='<h3>🛠 創客（創課／科創學堂）</h3>';
+  h+=`<div>星期 <select id="bindMakerDay">${dayOpts(bindings.maker.day)}</select> 起始節次 <select id="bindMakerStart">${perOpts(bindings.maker.start)}</select> 班級順序 <input id="bindMakerClasses" size="34" value="${bindings.maker.classes.join('、')}"> <small>依順序每班一節，用「、」分隔</small></div>`;
+  h+=`<p><small>目前綁定：${slotText(bindings.maker.day,bindings.maker.start,bindings.maker.classes)}</small></p>`;
+  // 2 音樂特色課
+  h+='<h3>🎵 音樂特色課</h3>';
+  bindings.feature.sequences.forEach((q,i)=>{
+   let txt=q.groups.map(g=>g.join('+')).join('；');
+   h+=`<div>第${i+1}組 星期 <select id="bindFeatDay${i}">${dayOpts(q.day)}</select> 起始節次 <select id="bindFeatStart${i}">${perOpts(q.start)}</select> 合班組合順序 <input id="bindFeatGroups${i}" size="40" value="${txt}"> <small>合班用「+」、依序用「；」分隔，每組一節</small></div>`;
+   h+=`<p><small>目前綁定：${slotText(q.day,q.start,q.groups.map(g=>g.join('')))}</small></p>`;
+  });
+  // 3 本土語
+  h+='<h3>🗣 本土語（各語）</h3>';
+  h+=`<div>星期 <select id="bindNativeDay">${dayOpts(bindings.native.day)}</select> `;
+  [2,3,4,5,6].forEach(g=>{
+   let sel=bindings.native.gradePeriod[g];
+   h+=`${'二三四五六'[g-2]}年級 <select id="bindNative${g}"><option value="0"${sel===0?' selected':''}>不綁定</option>${perOpts(sel)}</select> `;
+  });
+  h+='<small>各年段全班同一節</small></div>';
+  h+=`<p><small>目前綁定：${[2,3,4,5,6].filter(g=>bindings.native.gradePeriod[g]>0).map(g=>`${'二三四五六'[g-2]}年級 週${'一二三四五'[bindings.native.day]}第${bindings.native.gradePeriod[g]}節`).join('、')||'無'}</small></p>`;
+  h+='<div style="margin:14px 0"><button onclick="saveBindSettings()" style="background:#16a34a">💾 儲存綁定設定</button><button class="warn" onclick="resetBindings()">↺ 還原預設綁定</button></div>';
+  // 4 資源班
   let clsOpts=CLASSES.map(c=>`<option>${c}</option>`).join('');
-  let perOpts=[1,2,3,4,5,6,7].map(p=>`<option value="${p}">第${p}節</option>`).join('');
-  let h='<h2>🔒 資源班先排（抽離鎖定）</h2><p>每年先等資源班排好再排全校課：在這裡逐筆輸入資源班抽離的班級、星期、節次先綁定。自動排課時科任課會避開鎖定格，該格保留該班導師課（優先國語／數學）；拖拉或核對時若鎖定格排了科任課會標紅並列入衝突清單。資料存這台瀏覽器，匯出備份會一併包含。改完請重新按「自動排課」。</p>';
-  h+=`<div>班級 <select id="lockCls">${clsOpts}</select> 星期 <select id="lockDay">${dayOpts}</select> 節次 <select id="lockPeriod">${perOpts}</select> 備註 <input id="lockNote" placeholder="例：國語抽離（可不填）"> <button onclick="addLock()">＋新增鎖定</button></div>`;
+  h+='<h3>🔒 資源班（抽離鎖定）</h3><p>每年先等資源班排好再排全校課：逐筆輸入資源班抽離的班級、星期、節次先綁定。自動排課時科任課會避開鎖定格，該格保留該班導師課（優先國語／數學）；鎖定格排了科任課會標紅並列入衝突清單。</p>';
+  h+=`<div>班級 <select id="lockCls">${clsOpts}</select> 星期 <select id="lockDay">${dayOpts(0)}</select> 節次 <select id="lockPeriod">${perOpts(1)}</select> 備註 <input id="lockNote" placeholder="例：國語抽離（可不填）"> <button onclick="addLock()">＋新增鎖定</button></div>`;
   if(resourceLocks.length){
    h+='<table style="margin-top:12px"><tr><th>班級</th><th>星期</th><th>節次</th><th>備註</th><th></th></tr>';
    resourceLocks.forEach((l,i)=>{h+=`<tr><td>${l.cls}</td><td>星期${'一二三四五'[l.day]}</td><td>第${l.period}節</td><td>${(l.note||'').replace(/</g,'&lt;')}</td><td><button onclick="delLock(${i})">刪除</button></td></tr>`});
@@ -218,7 +262,37 @@ function addLock(){
  $('status').textContent='已新增資源班鎖定：'+cls+' 星期'+'一二三四五'[day]+'第'+period+'節，請重新自動排課';}
 function delLock(i){resourceLocks.splice(i,1);saveLocks();render();
  $('status').textContent='已刪除資源班鎖定，請重新自動排課';}
-function resetData(){localStorage.removeItem('haihu-schedule-assignments');assignments=ASSIGNMENTS;setHomeroom(assignments);alert('已還原建入資料（資源班鎖定保留），請重新自動排課');}
+function parseClassList(txt){return txt.split(/[、,，\s]+/).map(x=>x.trim()).filter(Boolean)}
+function saveBindSettings(){
+ let makerClasses=parseClassList($('bindMakerClasses').value);
+ let bad=makerClasses.filter(c=>!CLASSES.includes(c));
+ if(!makerClasses.length||bad.length){alert('創客班級順序有誤：'+(bad.join('、')||'不能空白')+'（請用一甲、二乙這種班級名稱）');return}
+ let seqs=[];
+ for(let i=0;i<bindings.feature.sequences.length;i++){
+  let groups=$('bindFeatGroups'+i).value.split(/[；;]/).map(g=>g.split(/[+＋、,，\s]+/).map(x=>x.trim()).filter(Boolean)).filter(g=>g.length);
+  let badG=groups.flat().filter(c=>!CLASSES.includes(c));
+  if(!groups.length||badG.length){alert('音樂特色課第'+(i+1)+'組合班組合有誤：'+(badG.join('、')||'不能空白'));return}
+  seqs.push({day:+$('bindFeatDay'+i).value,start:+$('bindFeatStart'+i).value,groups});
+ }
+ let gp={};[2,3,4,5,6].forEach(g=>gp[g]=+$('bindNative'+g).value);
+ let next={maker:{day:+$('bindMakerDay').value,start:+$('bindMakerStart').value,classes:makerClasses},
+  feature:{sequences:seqs},native:{day:+$('bindNativeDay').value,gradePeriod:gp}};
+ // 檢查綁定格：上課時段內、不與週二第5節全校固定/游泳/彼此重疊
+ let fixed=buildFixed(next),seen={},errs=[];
+ fixed.forEach(([cls,d,p,subj])=>{
+  if(!isSlot(cls,d,p))errs.push(cls+'「'+subj+'」週'+'一二三四五'[d]+'第'+p+'節不是上課時段');
+  let k=cls+'|'+d+'|'+p;
+  if(seen[k]&&seen[k]!==subj)errs.push(cls+' 週'+'一二三四五'[d]+'第'+p+'節同時綁定「'+seen[k]+'」與「'+subj+'」');
+  seen[k]=subj;});
+ if(errs.length){alert('綁定設定有衝突，請調整：\n'+[...new Set(errs)].join('\n'));return}
+ bindings=normBindings(next);setBindings(bindings);saveBindings();
+ $('status').textContent='✅ 綁定設定已儲存，請重新按「自動排課」';
+ render();}
+function resetBindings(){
+ if(!confirm('還原預設綁定？（創客週四第2節始五甲→六丙、音樂特色課週一/週二原順序、本土語週二原節次；資源班鎖定保留）'))return;
+ bindings=normBindings(null);setBindings(bindings);saveBindings();
+ $('status').textContent='已還原預設綁定，請重新按「自動排課」';render();}
+function resetData(){localStorage.removeItem('haihu-schedule-assignments');assignments=ASSIGNMENTS;setHomeroom(assignments);bindings=normBindings(null);setBindings(bindings);saveBindings();alert('已還原建入資料與預設綁定（資源班鎖定保留），請重新自動排課');}
 function exportExcel(){if(!result){alert('請先自動排課');return}
  let wb=XLSX.utils.book_new();
  CLASSES.forEach(cls=>{let rows=[['節','星期一','星期二','星期三','星期四','星期五']];
@@ -232,6 +306,7 @@ function exportBackup(){
  let data={app:'haihu-schedule',version:2,exportedAt:new Date().toISOString(),
   assignments:assignments,
   resourceLocks:resourceLocks,
+  bindings:bindings,
   substitute:subState,
   result:result?result.placed:null,
   settings:{view:view}};
@@ -256,12 +331,15 @@ function importBackup(input){
   if(data.result!=null&&(!Array.isArray(data.result)
      ||data.result.some(c=>!c||typeof c.cls!=='string'||typeof c.subj!=='string'||typeof c.teacher!=='string'||!(c.day>=0&&c.day<=4)||!(c.period>=1&&c.period<=7)))){
    alert('匯入失敗：備份中的課表資料格式不正確');return}
+  if(data.bindings!=null&&(typeof data.bindings!=='object'||Array.isArray(data.bindings))){
+   alert('匯入失敗：備份中的綁定課程設定格式不正確');return}
   if(data.substitute!=null&&(!data.substitute||!Array.isArray(data.substitute.leaves)||!Array.isArray(data.substitute.handlings))){
    alert('匯入失敗：備份中的調代課資料格式不正確');return}
   let when=data.exportedAt?new Date(data.exportedAt).toLocaleString('zh-TW'):'未知時間';
   if(!confirm('確定匯入備份？\n備份時間：'+when+'\n教師任教資料 '+data.assignments.length+' 筆、資源班鎖定 '+((data.resourceLocks||[]).length)+' 筆'+(data.result?'、課表 '+data.result.length+' 節':'、無課表')+'\n目前這台的資料會被覆蓋。'))return;
   assignments=data.assignments;saveA();
   resourceLocks=normLocks(data.resourceLocks||[]);saveLocks();
+  bindings=normBindings(data.bindings||null);setBindings(bindings);saveBindings();
   subState=data.substitute?{leaves:data.substitute.leaves,handlings:data.substitute.handlings,covers:data.substitute.covers||[]}:{leaves:[],handlings:[],covers:[]};subSave();
   if(data.result){let placed=data.result.map(c=>({...c,subj:normSubj(c.subj)}));result={placed,unplaced:[],grid:{}};
    placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);

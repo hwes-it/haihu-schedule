@@ -5,24 +5,67 @@ const AFTERNOON_DAYS={1:[1],2:[1],3:[0,1,3],4:[0,1,3],5:[0,1,3,4],6:[0,1,3,4]};
 function isSlot(cls,d,p){if(p<1||p>7||d<0||d>4)return false;if(p<=4)return true;return AFTERNOON_DAYS[GRADE[cls[0]]].includes(d)}
 const CLASS_SLOTS={};
 function slotsFor(cls){if(!CLASS_SLOTS[cls]){const s=[];for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(isSlot(cls,d,p))s.push([d,p]);CLASS_SLOTS[cls]=s;}return CLASS_SLOTS[cls]}
-const FIXED=[ // [班級,星期0-4,節,科目,老師或null]
- // 週二第5節全校固定
- ...CLASSES.map(c=>[c,1,5,GRADE[c[0]]<=2?"樂活愛玩客":"綜合",null]), // 老師依任教資料動態判斷（導師）
- // 各語 週二依序2年1節3年2節4年3節5年4節6年6節（本土語）
- ...CLASSES.filter(c=>GRADE[c[0]]>=2).map(c=>[c,1,{2:1,3:2,4:3,5:4,6:6}[GRADE[c[0]]],"本土語",null]),
- // 音樂特色課（原打鼓）：週一第2節始依序3甲乙（合班）、4甲乙（合班）、4丙；週二第2節始依序1甲、1乙丙（合班）、2甲乙（合班，避開週二第5節全校固定）
- ["三甲",0,2,"音樂特色課",null],["三乙",0,2,"音樂特色課",null],
- ["四甲",0,3,"音樂特色課",null],["四乙",0,3,"音樂特色課",null],
- ["四丙",0,4,"音樂特色課",null],
- ["一甲",1,2,"音樂特色課",null],
- ["一乙",1,3,"音樂特色課",null],["一丙",1,3,"音樂特色課",null],
- ["二甲",1,4,"音樂特色課",null],["二乙",1,4,"音樂特色課",null],
- // 創課（科創學堂）
- ["五甲",3,2,"科創學堂",null],["五乙",3,3,"科創學堂",null],["六甲",3,4,"科創學堂",null],["六乙",3,5,"科創學堂",null],["六丙",3,6,"科創學堂",null],
- // 四年級週四游泳課：第2節必須體育（第3、4節導師課在 solve 預排、checkAll 核對）
- ...CLASSES.filter(c=>GRADE[c[0]]===4).map(c=>[c,3,2,"體育",null]),
-];
 const FEATURE="音樂特色課";
+// 綁定課程設定（創客、音樂特色課、本土語先綁定再排；資源班抽離鎖定另以 resourceLocks 輸入）：
+// 預設值＝目前學校規則，系統「綁定課程」頁籤可編輯（班級順序、星期、起始節次、合班組合），存 localStorage。
+const DEFAULT_BINDINGS={
+ // 創客（創課/科創學堂）：星期四第2節始，依班級順序每班一節
+ maker:{day:3,start:2,classes:["五甲","五乙","六甲","六乙","六丙"]},
+ // 音樂特色課：每組依序佔一節，組內為合班
+ feature:{sequences:[
+  {day:0,start:2,groups:[["三甲","三乙"],["四甲","四乙"],["四丙"]]},
+  {day:1,start:2,groups:[["一甲"],["一乙","一丙"],["二甲","二乙"]]}]},
+ // 本土語（各語）：星期二依年段固定節次（0＝該年段不綁定）
+ native:{day:1,gradePeriod:{2:1,3:2,4:3,5:4,6:6}},
+};
+function cloneBindings(b){return JSON.parse(JSON.stringify(b))}
+function normBindings(b){
+ let out=cloneBindings(DEFAULT_BINDINGS);
+ if(!b||typeof b!=="object")return out;
+ const okDay=d=>Number.isInteger(+d)&&+d>=0&&+d<=4, okPer=p=>Number.isInteger(+p)&&+p>=1&&+p<=7;
+ if(b.maker&&okDay(b.maker.day)&&okPer(b.maker.start)&&Array.isArray(b.maker.classes)){
+  let cls=b.maker.classes.filter(c=>CLASSES.includes(c));
+  if(cls.length)out.maker={day:+b.maker.day,start:+b.maker.start,classes:[...new Set(cls)]};}
+ if(b.feature&&Array.isArray(b.feature.sequences)){
+  let seqs=b.feature.sequences.filter(q=>q&&okDay(q.day)&&okPer(q.start)&&Array.isArray(q.groups))
+   .map(q=>({day:+q.day,start:+q.start,
+     groups:q.groups.map(g=>(Array.isArray(g)?g:[]).filter(c=>CLASSES.includes(c))).filter(g=>g.length)}))
+   .filter(q=>q.groups.length);
+  if(seqs.length)out.feature={sequences:seqs};}
+ if(b.native&&okDay(b.native.day)&&b.native.gradePeriod&&typeof b.native.gradePeriod==="object"){
+  let gp={};[2,3,4,5,6].forEach(g=>{let v=+b.native.gradePeriod[g];
+   gp[g]=(Number.isInteger(v)&&v>=0&&v<=7)?v:DEFAULT_BINDINGS.native.gradePeriod[g];});
+  out.native={day:+b.native.day,gradePeriod:gp};}
+ return out;
+}
+function buildFixed(bindings){
+ let b=normBindings(bindings);
+ return [ // [班級,星期0-4,節,科目,老師或null]
+  // 週二第5節全校固定
+  ...CLASSES.map(c=>[c,1,5,GRADE[c[0]]<=2?"樂活愛玩客":"綜合",null]),
+  // 本土語綁定：依年段固定節次
+  ...CLASSES.filter(c=>b.native.gradePeriod[GRADE[c[0]]]>0)
+    .map(c=>[c,b.native.day,b.native.gradePeriod[GRADE[c[0]]],"本土語",null]),
+  // 音樂特色課綁定：各序列依合班組合順序佔節
+  ...b.feature.sequences.flatMap(q=>q.groups.flatMap((g,i)=>g.map(cls=>[cls,q.day,q.start+i,FEATURE,null]))),
+  // 創客（科創學堂）綁定：依班級順序佔節
+  ...b.maker.classes.map((cls,i)=>[cls,b.maker.day,b.maker.start+i,"科創學堂",null]),
+  // 四年級週四游泳課：第2節必須體育（第3、4節導師課在 solve 預排、checkAll 核對）
+  ...CLASSES.filter(c=>GRADE[c[0]]===4).map(c=>[c,3,2,"體育",null]),
+ ];
+}
+let BINDINGS=cloneBindings(DEFAULT_BINDINGS);
+let FIXED=buildFixed(BINDINGS);
+let FIXED_SET=new Set(),FEATURE_GROUPS={};
+function setBindings(b){
+ BINDINGS=normBindings(b);FIXED=buildFixed(BINDINGS);
+ FIXED_SET=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
+ FEATURE_GROUPS={};
+ FIXED.filter(([cls,d,p,subj])=>subj===FEATURE).forEach(([cls,d,p])=>{let k=d+"|"+p;(FEATURE_GROUPS[k]=FEATURE_GROUPS[k]||[]).push(cls)});
+ return BINDINGS;
+}
+function currentBindings(){return cloneBindings(BINDINGS)}
+setBindings(BINDINGS);
 // 連續三節規則（使用者澄清：主要是導師不要連續三節）：
 // - 中高年級導師連續三節＝硬性衝突（核對列問題、格子標紅）；低年級導師除外不判定。
 // - 科任／行政兼課老師連續三節＝軟性提醒（核對列「提醒」不算衝突、不標紅，自動排課輕罰盡量避開）。
@@ -56,9 +99,6 @@ function isSwimRun(run){
   &&run.cells.every(c=>c.cls===run.cells[0].cls&&GRADE[c.cls[0]]===4&&HR[c.cls]===run.teacher)
   &&run.cells[0].subj==="體育";
 }
-const FIXED_SET=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
-const FEATURE_GROUPS={};
-FIXED.filter(([cls,d,p,subj])=>subj===FEATURE).forEach(([cls,d,p])=>{let k=d+"|"+p;(FEATURE_GROUPS[k]=FEATURE_GROUPS[k]||[]).push(cls)});
 function consecutiveRuns(placed,assignments){
  if(assignments)setHomeroom(assignments);
  const LOW_HOMEROOMS=lowHomerooms(),MID_HIGH_HOMEROOMS=midHighHomerooms();
@@ -92,8 +132,8 @@ function normLocks(locks){let seen=new Set(),out=[];
   if(!(d>=0&&d<=4&&pp>=1&&pp<=7))return;let k=l.cls+"|"+d+"|"+pp;
   if(seen.has(k))return;seen.add(k);out.push({cls:l.cls,day:d,period:pp,note:l.note||""});});
  return out;}
-function solve(assignments,seed,resourceLocks){
- setHomeroom(assignments);
+function solve(assignments,seed,resourceLocks,bindings){
+ setHomeroom(assignments);if(bindings)setBindings(bindings);
  resourceLocks=normLocks(resourceLocks);
  const lockSet=new Set(resourceLocks.map(l=>l.cls+"|"+l.day+"|"+l.period));
  let rnd=mulberry(seed);
@@ -143,7 +183,7 @@ function solve(assignments,seed,resourceLocks){
      if(t.opt.room&&roomBusy[t.opt.room+"|"+d+"|"+pp])return false;
      if(t.opt.foreign&&foreignBusy[d+"|"+pp])return false;
      if(t.opt.foreign&&![1,2,4].includes(d))return false;
-     if(t.subj==="本土語"&&GRADE[t.cls[0]]===1&&d===1)return false;
+     if(t.subj==="本土語"&&GRADE[t.cls[0]]===1&&d===BINDINGS.native.day)return false;
      // 音樂課固定星期三、四、五上午（第1-4節）
      if(t.subj==="音樂"&&(![2,3,4].includes(d)||pp>4))return false;
      // 資源班抽離鎖定格：只允許導師課，科任課避開
@@ -249,8 +289,8 @@ function repair(result,resourceLocks){
  return result;
 }
 // 統一衝堂核對：拖拉即時檢查（validate）與全校核對（index runCheck）共用
-function checkAll(result,assignments,resourceLocks){
- if(assignments)setHomeroom(assignments);
+function checkAll(result,assignments,resourceLocks,bindings){
+ if(assignments)setHomeroom(assignments);if(bindings)setBindings(bindings);
  resourceLocks=normLocks(resourceLocks);
  let issues=[];let{grid,placed,unplaced}=result;const D="一二三四五";
  const add=(msg,cls,day,period)=>issues.push({msg,cls,day,period});
@@ -308,7 +348,7 @@ function checkAll(result,assignments,resourceLocks){
  });
  placed.forEach(c=>{
   let g=GRADE[c.cls[0]];
-  let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==="科創學堂"&&g>=5)||(c.subj==="本土語"&&g>=2);
+  let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==="科創學堂"&&BINDINGS.maker.classes.includes(c.cls))||(c.subj==="本土語"&&BINDINGS.native.gradePeriod[g]>0);
   if(isFixedCourse&&!FIXED_SET.has(c.cls+"|"+c.day+"|"+c.period+"|"+normSubj(c.subj))){
    let name=normSubj(c.subj)===FEATURE?"音樂特色課":c.subj==="科創學堂"?"創客（創課）":"本土語";
    let home=FIXED.find(([cls,d,p,subj])=>cls===c.cls&&subj===normSubj(c.subj));
@@ -365,19 +405,19 @@ function checkWarnings(result,assignments){
   return{msg,cls:r.cells[0].cls,day:r.day,period:r.periods[0]};
  });
 }
-function validate(result,assignments,resourceLocks){
- return checkAll(result,assignments,resourceLocks).map(i=>i.msg);
+function validate(result,assignments,resourceLocks,bindings){
+ return checkAll(result,assignments,resourceLocks,bindings).map(i=>i.msg);
 }
 function validateWarnings(result,assignments){
  return checkWarnings(result,assignments).map(i=>i.msg);
 }
 // 連續三節修復：同班內交換兩格時段（不動固定課/資源班鎖定/游泳時段），只接受能減少總問題數的交換
-function improveConsecutive(result,assignments,resourceLocks){
+function improveConsecutive(result,assignments,resourceLocks,bindings){if(bindings)setBindings(bindings);
  const lockSet=new Set(normLocks(resourceLocks).map(l=>l.cls+"|"+l.day+"|"+l.period));
  const movable=c=>!c.fixed&&!c.resourceLock&&!lockSet.has(c.cls+"|"+c.day+"|"+c.period)
    &&!(GRADE[c.cls[0]]===4&&c.day===3&&c.period>=2&&c.period<=4);
  // 權重：其他衝突 ＞ 導師連續三節（硬）＞ 科任連續三節（軟提醒），避免用衝堂換取消連續
- const objective=r=>{let iss=checkAll(r,assignments,resourceLocks);
+ const objective=r=>{let iss=checkAll(r,assignments,resourceLocks,bindings);
    let consec=iss.filter(i=>i.msg.startsWith("⏰")).length;
    let runs=consecutiveRuns(r.placed);
    return (iss.length-consec)*100
@@ -442,33 +482,33 @@ function improveConsecutive(result,assignments,resourceLocks){
  }
  return result;
 }
-function autoSchedule(assignments,tries=300,resourceLocks){
+function autoSchedule(assignments,tries=300,resourceLocks,bindings){if(bindings)setBindings(bindings);
  let best=null;
- for(let i=0;i<tries;i++){let r=repair(solve(assignments,1000+i*77,resourceLocks),resourceLocks);
-   let iss=validate(r,assignments,resourceLocks);
+ for(let i=0;i<tries;i++){let r=repair(solve(assignments,1000+i*77,resourceLocks,bindings),resourceLocks);
+   let iss=validate(r,assignments,resourceLocks,bindings);
    let warns=validateWarnings(r,assignments);
    // 硬性問題優先，軟提醒只作同分時的次要比較（不算衝突）
    let score=r.unplaced.length*10000+iss.length*100+warns.length;
    if(!best||score<best.score)best={result:r,issues:iss,warnings:warns,score};
    if(r.unplaced.length===0&&iss.length===0&&warns.length===0)break;}
  if(best&&(best.result.unplaced.length>0||best.issues.length>0)){
-   improveConsecutive(best.result,assignments,resourceLocks);
-   best.issues=validate(best.result,assignments,resourceLocks);
+   improveConsecutive(best.result,assignments,resourceLocks,bindings);
+   best.issues=validate(best.result,assignments,resourceLocks,bindings);
    best.warnings=validateWarnings(best.result,assignments);
    best.score=best.result.unplaced.length*10000+best.issues.length*100+best.warnings.length;
  }
  // 修復後仍有硬性問題（含導師連續三節）：換種子再排並修復，直到硬性歸零或達上限，避免單一局部最佳卡死
  for(let round=0;best&&best.issues.length>0&&round<8;round++){
-   let r=repair(solve(assignments,900001+round*104729,resourceLocks),resourceLocks);
-   improveConsecutive(r,assignments,resourceLocks);
-   let iss=validate(r,assignments,resourceLocks),warns=validateWarnings(r,assignments);
+   let r=repair(solve(assignments,900001+round*104729,resourceLocks,bindings),resourceLocks);
+   improveConsecutive(r,assignments,resourceLocks,bindings);
+   let iss=validate(r,assignments,resourceLocks,bindings),warns=validateWarnings(r,assignments);
    let score=r.unplaced.length*10000+iss.length*100+warns.length;
    if(score<best.score)best={result:r,issues:iss,warnings:warns,score};
  }
  return best;
 }
 if(typeof module!=="undefined"){const d=require("./data.js");
- module.exports={solve,validate,validateWarnings,checkAll,checkWarnings,autoSchedule,FIXED,slotsFor,isSlot,AFTERNOON_DAYS,FEATURE,normSubj,normLocks,consecutiveRuns,CONSEC_BLOCKS,deriveHomeroom,setHomeroom,currentHomeroom:()=>HR};
+ module.exports={solve,validate,validateWarnings,checkAll,checkWarnings,autoSchedule,get FIXED(){return FIXED},DEFAULT_BINDINGS,normBindings,setBindings,currentBindings,buildFixed,slotsFor,isSlot,AFTERNOON_DAYS,FEATURE,normSubj,normLocks,consecutiveRuns,CONSEC_BLOCKS,deriveHomeroom,setHomeroom,currentHomeroom:()=>HR};
  if(require.main===module){let b=autoSchedule(d.ASSIGNMENTS,60);
    let total=d.ASSIGNMENTS.reduce((s,a)=>s+a[3],0);
    console.log("總節數",total,"已排",b.result.placed.length,"未排",b.result.unplaced.length);
