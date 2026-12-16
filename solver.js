@@ -1,6 +1,9 @@
 // 海湖排課求解器
 if(typeof module!=="undefined"){const _d=require("./data.js");global.CLASSES=_d.CLASSES;global.GRADE=_d.GRADE;global.HOMEROOM=_d.HOMEROOM;}
-function slotsFor(cls){const g=GRADE[cls[0]];const s=[];for(let d=0;d<5;d++)for(let p=1;p<=6;p++){if(g<=2&&p>4&&d!==1)continue;s.push([d,p])}return s}
+// 一天7節：上午第1-4節、下午第5-7節。下午上課日依114學年度課表：低年級僅週二、中年級週一二四、高年級週一二四五（週三全校下午無課）
+const AFTERNOON_DAYS={1:[1],2:[1],3:[0,1,3],4:[0,1,3],5:[0,1,3,4],6:[0,1,3,4]};
+function isSlot(cls,d,p){if(p<1||p>7||d<0||d>4)return false;if(p<=4)return true;return AFTERNOON_DAYS[GRADE[cls[0]]].includes(d)}
+function slotsFor(cls){const s=[];for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(isSlot(cls,d,p))s.push([d,p]);return s}
 const FIXED=[ // [班級,星期0-4,節,科目,老師或null]
  // 週二第5節全校固定
  ...CLASSES.map(c=>[c,1,5,GRADE[c[0]]<=2?"樂活愛玩客":"綜合",HOMEROOM[c]]),
@@ -27,8 +30,8 @@ function solve(assignments,seed){
  // 先放固定時段（從 tasks 扣除對應一節）
  FIXED.forEach(([cls,d,p,subj,teacher])=>{
    let i=tasks.findIndex(t=>t.cls===cls&&t.subj===subj&&t.len===1&&(!teacher||t.teacher===teacher));
-   if(i<0&&subj==="打鼓")i=tasks.findIndex(t=>t.cls===cls&&t.subj==="生活"&&t.len===1);
-   let orig=i>=0?tasks.splice(i,1)[0]:null; let t=orig?{...orig,subj,teacher:teacher||(subj==="打鼓"?"（固定活動）":orig.teacher)}:{teacher:teacher||"（固定活動）",cls,subj,len:1,opt:{}};
+   if(i<0&&subj==="打鼓")for(let alt of["生活","彈性","綜合"]){i=tasks.findIndex(t=>t.cls===cls&&t.subj===alt&&t.len===1&&!t.opt.foreign);if(i>=0)break;}
+   let orig=i>=0?tasks.splice(i,1)[0]:null; let t=orig?{...orig,subj,drumFrom:subj==="打鼓"?orig.subj:undefined,teacher:teacher||(subj==="打鼓"?"（固定活動）":orig.teacher)}:{teacher:teacher||"（固定活動）",cls,subj,len:1,opt:{}};
    place(t,d,p,true);
  });
  // 四年級週四游泳課：第3、4節預排該班導師的課（優先國語/數學等導師主科，避開外師協同課）
@@ -43,8 +46,8 @@ function solve(assignments,seed){
    });
  });
  function can(t,d,p){
-   for(let k=0;k<t.len;k++){let pp=p+k;if(pp>6)return false;
-     if(GRADE[t.cls[0]]<=2&&pp>4&&d!==1)return false;
+   for(let k=0;k<t.len;k++){let pp=p+k;if(pp>7)return false;
+     if(!isSlot(t.cls,d,pp))return false;
      if(pp===5&&d===1)return false; // 週二5固定已放
      if(grid[key(t.cls,d,pp)])return false;
      if(teacherBusy[t.teacher+"|"+d+"|"+pp])return false;
@@ -55,11 +58,11 @@ function solve(assignments,seed){
      // 四年級週四游泳：第3、4節只排導師課
      if(GRADE[t.cls[0]]===4&&d===3&&(pp===3||pp===4)&&t.teacher!==HOMEROOM[t.cls])return false;
    }
-   if(t.len===2&&(p===4))return false; // 連堂不跨午休
+   if(t.len===2&&(p===4||p===6))return false; // 連堂不跨午休（第4-5節）、不跨整潔活動（第6-7節）
    return true;
  }
  function place(t,d,p,fixed){
-   for(let k=0;k<t.len;k++){let pp=p+k;let cell={teacher:t.teacher,cls:t.cls,subj:t.subj,day:d,period:pp,room:t.opt.room||"",foreign:!!t.opt.foreign,fixed:!!fixed};
+   for(let k=0;k<t.len;k++){let pp=p+k;let cell={teacher:t.teacher,cls:t.cls,subj:t.subj,day:d,period:pp,room:t.opt.room||"",foreign:!!t.opt.foreign,fixed:!!fixed,drumFrom:t.drumFrom||""};
      grid[key(t.cls,d,pp)]=cell;teacherBusy[t.teacher+"|"+d+"|"+pp]=1;
      if(t.opt.room)roomBusy[t.opt.room+"|"+d+"|"+pp]=1;
      if(t.opt.foreign)foreignBusy[d+"|"+pp]=1;
@@ -75,13 +78,13 @@ function solve(assignments,seed){
  placed.forEach(c=>{dayCount[c.teacher+"|"+c.day]=(dayCount[c.teacher+"|"+c.day]||0)+1});
  tasks.forEach(t=>{
    let cands=[];
-   for(let d=0;d<5;d++)for(let p=1;p<=6;p++)if(can(t,d,p)){
+   for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(can(t,d,p)){
      let s=rnd()*2+(dayCount[t.teacher+"|"+d]||0)*3;
      // 同科目同日避免重複（連堂除外）
      if(slotsFor(t.cls).some(([dd,pp])=>dd===d&&grid[key(t.cls,dd,pp)]&&grid[key(t.cls,dd,pp)].subj===t.subj))s+=4;
      // 低年級導師每天至少一堂科任：科任課優先補沒有科任的日子
      if(GRADE[t.cls[0]]<=2&&t.teacher!==HOMEROOM[t.cls]){
-       let hasSpec=[1,2,3,4,5,6].some(pp=>{let c=grid[key(t.cls,d,pp)];return c&&c.teacher!==HOMEROOM[t.cls]});
+       let hasSpec=[1,2,3,4,5,6,7].some(pp=>{let c=grid[key(t.cls,d,pp)];return c&&c.teacher!==HOMEROOM[t.cls]});
        s+=hasSpec?40:-20;
      }
      cands.push([s,d,p]);
@@ -149,6 +152,12 @@ function checkAll(result,assignments){
    if(!okSubj.includes(c.subj))add(`🌍 外師科目錯誤：${c.cls} 外師課是「${c.subj}」，應為${okSubj.join("或")}（單週低年級生活/高年級美勞、雙週中高年級健康）`,c.cls,c.day,c.period);
   }
  });
+ // 排在非上課時段（低年級非週二下午、中年級週三五下午、高年級週三下午、第8節以後）
+ placed.forEach(c=>{if(!isSlot(c.cls,c.day,c.period))
+  add(`🚫 非上課時段：${c.cls} ${c.subj} 排在週${D[c.day]}第${c.period}節，該時段不上課`,c.cls,c.day,c.period);});
+ // 空堂未排滿（每班應排滿所有上課時段）
+ CLASSES.forEach(cls=>{let empty=slotsFor(cls).filter(([d,p])=>!grid[cls+"|"+d+"|"+p]);
+  if(empty.length)add(`📚 空堂未排滿：${cls} 還有 ${empty.length} 節空堂（${empty.map(([d,p])=>"週"+D[d]+"第"+p+"節").join("、")}）`,cls,empty[0][0],empty[0][1]);});
  // 打鼓多班同節＝打鼓老師/場地衝堂（打鼓老師欄為「（固定活動）」，不能用老師衝堂判定）
  let drum={};
  placed.filter(c=>c.subj==="打鼓").forEach(c=>{let k=c.day+"|"+c.period;(drum[k]=drum[k]||[]).push(c)});
@@ -187,15 +196,14 @@ function checkAll(result,assignments){
   assignments.forEach(a=>{let[teacher,cls,subj,n,opt={}]=a;
    if(!opt.double)return;
    let cells=placed.filter(c=>c.cls===cls&&c.subj===subj&&c.teacher===teacher);
-   let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4));
+   let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4&&c.period!==6));
    if(cells.length>=2&&!hasPair)add(`🔗 連堂被拆：${cls} ${subj}（${teacher}）${cells.length}節沒有兩節連堂`,cls,cells[0].day,cells[0].period);
   });
   // 節數排滿（打鼓由生活節數抵扣）
   let exp={},got={};
   assignments.forEach(a=>{let k=a[1]+"|"+a[2];exp[k]=(exp[k]||0)+a[3]});
-  placed.forEach(c=>{let k=c.cls+"|"+c.subj;got[k]=(got[k]||0)+1});
+  placed.forEach(c=>{let subj=c.subj==="打鼓"?(c.drumFrom||"生活"):c.subj;let k=c.cls+"|"+subj;got[k]=(got[k]||0)+1});
   Object.keys(exp).forEach(k=>{let[cls,subj]=k.split("|");let g=got[k]||0;
-   if(subj==="生活")g+=(got[cls+"|打鼓"]||0);
    if(g<exp[k])add(`📚 節數未排滿：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);
    if(g>exp[k])add(`📚 節數超出：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);});
  }
@@ -217,7 +225,7 @@ function autoSchedule(assignments,tries=300){
  return best;
 }
 if(typeof module!=="undefined"){const d=require("./data.js");
- module.exports={solve,validate,checkAll,autoSchedule,FIXED,slotsFor};
+ module.exports={solve,validate,checkAll,autoSchedule,FIXED,slotsFor,isSlot,AFTERNOON_DAYS};
  if(require.main===module){let b=autoSchedule(d.ASSIGNMENTS,500);
    let total=d.ASSIGNMENTS.reduce((s,a)=>s+a[3],0);
    console.log("總節數",total,"已排",b.result.placed.length,"未排",b.result.unplaced.length);
