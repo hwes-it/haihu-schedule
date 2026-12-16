@@ -33,6 +33,9 @@ small{color:#64748b}
 <button onclick="runCheck()" style="background:#16a34a">✅ 全校衝堂核對</button>
 <button class="alt" onclick="exportExcel()">📥 產出 Excel 課表</button>
 <button class="warn" onclick="resetData()">↺ 還原建入資料</button>
+<button style="background:#7c3aed" onclick="exportBackup()">💾 匯出備份</button>
+<button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
+<input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
 <div><small>規則：一天6節、低年級僅週二下午、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、打鼓/創課/各語固定時段。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
@@ -53,6 +56,7 @@ let result=null,view='class';
 const $=id=>document.getElementById(id);
 function teachers(){return[...new Set(assignments.map(a=>a[0]))]}
 function setView(v){view=v;['Class','Teacher','All','Data'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
+
 function fillPicker(){let p=$('picker');p.innerHTML='';
  let items=view==='class'?CLASSES:view==='teacher'?teachers():[];
  items.forEach(x=>{let o=document.createElement('option');o.value=o.textContent=x;p.appendChild(o)});
@@ -175,6 +179,40 @@ function exportExcel(){if(!result){alert('請先自動排課');return}
  result.placed.forEach(c=>rows.push([c.cls,'星期'+'一二三四五'[c.day],c.period,c.subj,c.teacher,c.room]));
  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'全校總表');
  XLSX.writeFile(wb,'海湖國小課表.xlsx');}
+function exportBackup(){
+ let data={app:'haihu-schedule',version:1,exportedAt:new Date().toISOString(),
+  assignments:assignments,
+  result:result?result.placed:null,
+  settings:{view:view}};
+ let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+ let d=new Date(),pad=n=>String(n).padStart(2,'0');
+ let name='海湖排課備份-'+d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes())+'.json';
+ let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ $('status').textContent='已匯出備份：'+name;}
+function importBackup(input){
+ let f=input.files&&input.files[0];input.value='';if(!f)return;
+ let reader=new FileReader();
+ reader.onload=()=>{
+  let data;
+  try{data=JSON.parse(reader.result)}catch(e){alert('匯入失敗：這不是有效的 JSON 備份檔');return}
+  if(!data||data.app!=='haihu-schedule'||!Array.isArray(data.assignments)||!data.assignments.length
+     ||data.assignments.some(a=>!Array.isArray(a)||a.length<4||typeof a[0]!=='string'||typeof a[1]!=='string'||typeof a[2]!=='string'||isNaN(+a[3]))){
+   alert('匯入失敗：檔案格式不正確，不是海湖排課系統的備份');return}
+  if(data.result!=null&&(!Array.isArray(data.result)
+     ||data.result.some(c=>!c||typeof c.cls!=='string'||typeof c.subj!=='string'||typeof c.teacher!=='string'||!(c.day>=0&&c.day<=4)||!(c.period>=1&&c.period<=6)))){
+   alert('匯入失敗：備份中的課表資料格式不正確');return}
+  let when=data.exportedAt?new Date(data.exportedAt).toLocaleString('zh-TW'):'未知時間';
+  if(!confirm('確定匯入備份？\n備份時間：'+when+'\n教師任教資料 '+data.assignments.length+' 筆'+(data.result?'、課表 '+data.result.length+' 節':'、無課表')+'\n目前這台的資料會被覆蓋。'))return;
+  assignments=data.assignments;saveA();
+  if(data.result){let placed=data.result;result={placed,unplaced:[],grid:{}};
+   placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
+   localStorage.setItem('haihu-schedule-result',JSON.stringify(placed));}
+  else{result=null;localStorage.removeItem('haihu-schedule-result');}
+  $('issues').textContent='';$('checkPanel').innerHTML='';
+  $('status').textContent='✅ 備份匯入完成：任教資料 '+assignments.length+' 筆'+(result?'、課表 '+result.placed.length+' 節':'');
+  setView('class');};
+ reader.readAsText(f);}
 fillPicker();
 let saved=localStorage.getItem('haihu-schedule-result');
 if(saved){let placed=JSON.parse(saved);result={placed,unplaced:[],grid:{}};placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
