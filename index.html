@@ -31,7 +31,7 @@ td.highlight{outline:4px solid #f59e0b!important;background:#fef3c7!important}
 .gridwrap{overflow:auto}
 small{color:#64748b}
 </style></head><body>
-<header><h1>🏫 海湖國小排課系統</h1><div class="sub">自動排課・衝突檢查・拖拉微調・課表產出</div></header>
+<header><h1>🏫 海湖國小排課系統</h1><div class="sub">自動排課・衝突檢查・拖拉微調・調代課・課表產出</div></header>
 <main>
 <div class="card">
 <button onclick="runAuto()">▶ 自動排課</button>
@@ -51,11 +51,12 @@ small{color:#64748b}
 <button id="tabAll" onclick="setView('all')">全校總表</button>
 <button id="tabData" onclick="setView('data')">教師任教資料（可編輯）</button>
 <button id="tabResource" onclick="setView('resource')">🔒 資源班先排</button>
+<button id="tabSub" onclick="setView('sub')">🔁 調代課</button>
 <select id="picker" onchange="render()"></select>
 </div>
 <div class="card gridwrap" id="view"></div>
 </main>
-<script src="data.js?v=9"></script><script src="solver.js?v=9"></script>
+<script src="data.js?v=9"></script><script src="solver.js?v=9"></script><script src="substitute.js?v=1"></script>
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
@@ -80,7 +81,7 @@ let result=null,view='class';
 setHomeroom(assignments);
 const $=id=>document.getElementById(id);
 function teachers(){return[...new Set(assignments.map(a=>a[0]))]}
-function setView(v){view=v;['Class','Teacher','All','Data','Resource'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
+function setView(v){view=v;['Class','Teacher','All','Data','Resource','Sub'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
 
 function fillPicker(){let p=$('picker');p.innerHTML='';
  let items=view==='class'?CLASSES:view==='teacher'?teachers():[];
@@ -182,6 +183,7 @@ function jumpTo(cls,day,period){
 }
 
 function render(){
+ if(view==='sub'){renderSub();return;}
  if(view==='resource'){
   let dayOpts=['一','二','三','四','五'].map((d,i)=>`<option value="${i}">星期${d}</option>`).join('');
   let clsOpts=CLASSES.map(c=>`<option>${c}</option>`).join('');
@@ -230,6 +232,7 @@ function exportBackup(){
  let data={app:'haihu-schedule',version:2,exportedAt:new Date().toISOString(),
   assignments:assignments,
   resourceLocks:resourceLocks,
+  substitute:subState,
   result:result?result.placed:null,
   settings:{view:view}};
  let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
@@ -253,10 +256,13 @@ function importBackup(input){
   if(data.result!=null&&(!Array.isArray(data.result)
      ||data.result.some(c=>!c||typeof c.cls!=='string'||typeof c.subj!=='string'||typeof c.teacher!=='string'||!(c.day>=0&&c.day<=4)||!(c.period>=1&&c.period<=7)))){
    alert('匯入失敗：備份中的課表資料格式不正確');return}
+  if(data.substitute!=null&&(!data.substitute||!Array.isArray(data.substitute.leaves)||!Array.isArray(data.substitute.handlings))){
+   alert('匯入失敗：備份中的調代課資料格式不正確');return}
   let when=data.exportedAt?new Date(data.exportedAt).toLocaleString('zh-TW'):'未知時間';
   if(!confirm('確定匯入備份？\n備份時間：'+when+'\n教師任教資料 '+data.assignments.length+' 筆、資源班鎖定 '+((data.resourceLocks||[]).length)+' 筆'+(data.result?'、課表 '+data.result.length+' 節':'、無課表')+'\n目前這台的資料會被覆蓋。'))return;
   assignments=data.assignments;saveA();
   resourceLocks=normLocks(data.resourceLocks||[]);saveLocks();
+  subState=data.substitute?{leaves:data.substitute.leaves,handlings:data.substitute.handlings,covers:data.substitute.covers||[]}:{leaves:[],handlings:[],covers:[]};subSave();
   if(data.result){let placed=data.result.map(c=>({...c,subj:normSubj(c.subj)}));result={placed,unplaced:[],grid:{}};
    placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
    localStorage.setItem('haihu-schedule-result',JSON.stringify(placed));}
