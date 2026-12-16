@@ -15,6 +15,7 @@ th,td{border:1px solid #cbd5e1;padding:8px;text-align:center;min-width:92px}
 th{background:#e0f2fe}
 td.cell{cursor:grab;border-radius:6px}
 td.conflict{background:#fecaca!important;outline:2px solid #dc2626}
+td.softwarn{background:#fef9c3!important;outline:2px dashed #d97706;outline-offset:-2px}
 td.fixed{background:#fef3c7}
 td.resource{outline:3px solid #7c3aed;outline-offset:-3px;background:#ede9fe}
 .reslock{font-size:12px;color:#6d28d9;font-weight:bold}
@@ -24,6 +25,8 @@ td.resource{outline:3px solid #7c3aed;outline-offset:-3px;background:#ede9fe}
 .checkok{background:#dcfce7;border:2px solid #16a34a;color:#166534;border-radius:12px;padding:14px;font-size:20px;font-weight:bold;margin-top:10px}
 .checkbad{background:#fef2f2;border:2px solid #dc2626;border-radius:12px;padding:12px;margin-top:10px}
 .checkitem{display:block;width:100%;text-align:left;background:#fff;color:#b91c1c;border:1px solid #fecaca;margin:4px 0}
+.checkwarn{background:#fffbeb;border:2px solid #d97706;border-radius:12px;padding:12px;margin-top:10px}
+.warnitem{display:block;width:100%;text-align:left;background:#fff;color:#92400e;border:1px solid #fde68a;margin:4px 0}
 td.highlight{outline:4px solid #f59e0b!important;background:#fef3c7!important}
 .gridwrap{overflow:auto}
 small{color:#64748b}
@@ -39,7 +42,7 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
-<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、同一個老師不要連續三節課（低年級導師除外；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
+<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、主要是中高年級導師不要連續三節課（硬性衝突，低年級導師除外；科任老師連續三節只列提醒不算衝突；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節；四年級週四游泳固定安排列提醒）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -56,18 +59,20 @@ small{color:#64748b}
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
-if(!['2','3','4'].includes(localStorage.getItem('haihu-schedule-version'))){
+if(!['2','3','4','5','6'].includes(localStorage.getItem('haihu-schedule-version'))){
  const target=c=>GRADE[c[0]]<=2?23:GRADE[c[0]]<=4?29:32;
  CLASSES.forEach(cls=>{let total=assignments.filter(a=>a[1]===cls).reduce((s,a)=>s+a[3],0);
-  let adds=GRADE[cls[0]]<=2?[['黃俊銘',cls,'健康',1]]:GRADE[cls[0]]===5?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'Yu眾不同',1]]:GRADE[cls[0]]===6?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'飛閱時空',1]]:[];
+  let adds=GRADE[cls[0]]<=2?[[HOMEROOM[cls],cls,'健康',1]]:GRADE[cls[0]]===5?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'Yu眾不同',1]]:GRADE[cls[0]]===6?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'飛閱時空',1]]:[];
   adds.forEach(a=>{if(total<target(cls)){assignments.push(a);total+=a[3];}});});
  localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
 }
-if(localStorage.getItem('haihu-schedule-version')!=='4'){
- // 規則更新（綁定/音樂課時段/資源班先排/老師不連續三節）：舊課表清除，請重新自動排課
+if(localStorage.getItem('haihu-schedule-version')!=='6'){
+ // 資料修正：低年級健康改導師上（課表PDF僅格式參考）；舊課表清除，請重新自動排課
+ assignments=assignments.map(a=>(a[0]==='黃俊銘'&&GRADE[a[1][0]]<=2&&a[2]==='健康')?[HOMEROOM[a[1]],a[1],a[2],a[3],a[4]].filter(x=>x!==undefined):a);
+ localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
- localStorage.setItem('haihu-schedule-version','4');
+ localStorage.setItem('haihu-schedule-version','6');
 }
 let resourceLocks=[];
 try{resourceLocks=normLocks(JSON.parse(localStorage.getItem('haihu-schedule-resource-locks')||'[]'))}catch(e){resourceLocks=[]}
@@ -85,7 +90,7 @@ function fillPicker(){let p=$('picker');p.innerHTML='';
 function runAuto(){$('status').textContent='排課中…';
  setTimeout(()=>{let b=autoSchedule(assignments,40,resourceLocks);result=b.result;
   $('status').textContent=`已排 ${result.placed.length} 節，未排 ${result.unplaced.length} 節`;
-  $('issues').textContent=b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突';
+  $('issues').textContent=(b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突')+((b.warnings&&b.warnings.length)?('\n💡 提醒（不算衝突）'+b.warnings.length+' 處，詳見全校衝堂核對'):'');
   localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));
   render();},50);}
 function cellHtml(c){if(!c)return'';let lk=lockAt(c.cls,c.day,c.period);return `<b>${normSubj(c.subj)}</b><div class="teacher">${c.teacher}${c.foreign?' ●外師':''}${c.room?'<br>'+c.room:''}</div>${lk?'<div class="reslock">🔒資源班抽離</div>':''}`}
@@ -119,8 +124,8 @@ function conflicts(){let bad=new Set(),seen={};
  Object.entries(feat).forEach(([k,list])=>{
   if(list.length>1&&list.map(c=>c.cls).sort().join(',')!==(allowed[k]||[]).slice().sort().join(','))list.forEach(c=>bad.add(c));});
  result.placed.forEach(c=>{if(!isSlot(c.cls,c.day,c.period))bad.add(c);});
- // 同一個老師連續三節課（低年級導師除外）標紅
- consecutiveRuns(result.placed).forEach(r=>r.cells.forEach(c=>bad.add(c)));
+ // 中高年級導師連續三節（硬性）標紅；科任連續三節只列提醒、黃色虛線（見 softConflicts）
+ consecutiveRuns(result.placed).filter(r=>r.level==='hard').forEach(r=>r.cells.forEach(c=>bad.add(c)));
  // 四年級週四游泳課：第2節體育、第3/4節導師課，拖離即標紅
  result.placed.forEach(c=>{
   if(GRADE[c.cls[0]]===4&&c.day===3){
@@ -128,16 +133,20 @@ function conflicts(){let bad=new Set(),seen={};
    if((c.period===3||c.period===4)&&c.teacher!==HOMEROOM[c.cls])bad.add(c);
   }});
  return bad;}
+function softConflicts(){let soft=new Set();
+ if(!result)return soft;
+ consecutiveRuns(result.placed).filter(r=>r.level==='soft').forEach(r=>r.cells.forEach(c=>soft.add(c)));
+ return soft;}
 function tableFor(filter,title,clsName){
- let bad=conflicts();let h=`<h2>${title}</h2><table><tr><th>節\\星期</th>${['一','二','三','四','五'].map(d=>`<th>星期${d}</th>`).join('')}</tr>`;
+ let bad=conflicts();let soft=softConflicts();let h=`<h2>${title}</h2><table><tr><th>節\\星期</th>${['一','二','三','四','五'].map(d=>`<th>星期${d}</th>`).join('')}</tr>`;
  for(let p=1;p<=7;p++){h+=`<tr><th>第${p}節</th>`;
   for(let d=0;d<5;d++){let c=result?result.placed.find(x=>filter(x)&&x.day===d&&x.period===p):null;
-   let conf=c&&bad.has(c);
+   let conf=c&&bad.has(c);let softw=c&&!conf&&soft.has(c);
    let clsOfCell=clsName||(c?c.cls:'');
    let off=clsOfCell&&!isSlot(clsOfCell,d,p);
-   h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${clsOfCell&&lockAt(clsOfCell,d,p)?'resource':''} ${conf?'conflict':''}" style="${off&&!c?'background:#f1f5f9;color:#94a3b8':''}" draggable="${!!c}" data-cls="${c?c.cls:clsOfCell}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${c?cellHtml(c):(off?'—':'')}</td>`;}
+   h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${clsOfCell&&lockAt(clsOfCell,d,p)?'resource':''} ${conf?'conflict':''} ${softw?'softwarn':''}" style="${off&&!c?'background:#f1f5f9;color:#94a3b8':''}" draggable="${!!c}" data-cls="${c?c.cls:clsOfCell}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${c?cellHtml(c):(off?'—':'')}</td>`;}
   h+='</tr>';}
- return h+'</table><small>拖拉格子可交換微調，衝突會標紅。</small>';}
+ return h+'</table><small>拖拉格子可交換微調，衝突會標紅；科任老師連續三節只列提醒（黃色虛線，不算衝突）。</small>';}
 let dragSrc=null;
 function dragCell(e){dragSrc=e.currentTarget.dataset}
 function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return;
@@ -149,16 +158,21 @@ function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return
  let ad=a.day,ap=a.period;a.day=+dst.day;a.period=+dst.period;
  if(b){b.day=ad;b.period=ap}
  result.grid={};result.placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
- let iss=validate(result,assignments,resourceLocks);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
+ let iss=validate(result,assignments,resourceLocks);let warns=validateWarnings(result);
+ $('issues').textContent=(iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突')+(warns.length?('\n'+warns.join('\n')):'');
  localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));render();}
 
 function runCheck(){
  if(!result){alert('請先自動排課');return}
  const issues=checkAll(result,assignments,resourceLocks);
- let panel=$('checkPanel');
- if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、無老師連續三節課（低年級導師除外）、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
- else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
+ const warnings=checkWarnings(result);
+ let panel=$('checkPanel');let h='';
+ if(!issues.length){h+='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、中高年級導師無連續三節課（低年級導師除外）、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
+ else{h+='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
   issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
+ if(warnings.length){h+='<div class="checkwarn"><b style="color:#92400e">💡 提醒（不算衝突）'+warnings.length+' 處：科任老師連續三節／游泳固定安排（點項目跳到該班該格）：</b>'+
+  warnings.map((it,i)=>`<button class="warnitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
+ panel.innerHTML=h;
  panel.scrollIntoView({behavior:'smooth'});
  return issues;
 }
