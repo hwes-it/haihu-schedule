@@ -1,0 +1,183 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海湖國小排課系統</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+<style>
+body{font-family:"Microsoft JhengHei",sans-serif;margin:0;background:linear-gradient(135deg,#e0f2fe,#fef9c3);color:#1e293b}
+header{background:linear-gradient(90deg,#0369a1,#0d9488);color:#fff;padding:18px 24px}
+h1{margin:0;font-size:28px} .sub{opacity:.9}
+main{padding:16px;max-width:1400px;margin:auto}
+.card{background:#fff;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 4px 18px #0002}
+button{background:#0284c7;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:16px;cursor:pointer;margin:4px}
+button.alt{background:#0d9488} button.warn{background:#d97706}
+select,input{font-size:16px;padding:8px;border-radius:8px;border:1px solid #cbd5e1}
+table{border-collapse:collapse;width:100%;background:#fff}
+th,td{border:1px solid #cbd5e1;padding:8px;text-align:center;min-width:92px}
+th{background:#e0f2fe}
+td.cell{cursor:grab;border-radius:6px}
+td.conflict{background:#fecaca!important;outline:2px solid #dc2626}
+td.fixed{background:#fef3c7}
+.teacher{font-size:12px;color:#475569}
+.tabs button{background:#e2e8f0;color:#1e293b}.tabs button.on{background:#0284c7;color:#fff}
+#issues{color:#b91c1c;white-space:pre-line}
+.checkok{background:#dcfce7;border:2px solid #16a34a;color:#166534;border-radius:12px;padding:14px;font-size:20px;font-weight:bold;margin-top:10px}
+.checkbad{background:#fef2f2;border:2px solid #dc2626;border-radius:12px;padding:12px;margin-top:10px}
+.checkitem{display:block;width:100%;text-align:left;background:#fff;color:#b91c1c;border:1px solid #fecaca;margin:4px 0}
+td.highlight{outline:4px solid #f59e0b!important;background:#fef3c7!important}
+.gridwrap{overflow:auto}
+small{color:#64748b}
+</style></head><body>
+<header><h1>🏫 海湖國小排課系統</h1><div class="sub">自動排課・衝突檢查・拖拉微調・課表產出</div></header>
+<main>
+<div class="card">
+<button onclick="runAuto()">▶ 自動排課</button>
+<button onclick="runCheck()" style="background:#16a34a">✅ 全校衝堂核對</button>
+<button class="alt" onclick="exportExcel()">📥 產出 Excel 課表</button>
+<button class="warn" onclick="resetData()">↺ 還原建入資料</button>
+<span id="status"></span>
+<div><small>規則：一天6節、低年級僅週二下午、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、打鼓/創課/各語固定時段。</small></div>
+<div id="issues"></div><div id="checkPanel"></div>
+</div>
+<div class="card tabs">
+<button id="tabClass" class="on" onclick="setView('class')">各班課表</button>
+<button id="tabTeacher" onclick="setView('teacher')">各老師課表</button>
+<button id="tabAll" onclick="setView('all')">全校總表</button>
+<button id="tabData" onclick="setView('data')">教師任教資料（可編輯）</button>
+<select id="picker" onchange="render()"></select>
+</div>
+<div class="card gridwrap" id="view"></div>
+</main>
+<script src="data.js"></script><script src="solver.js"></script>
+<script>
+let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
+let result=null,view='class';
+const $=id=>document.getElementById(id);
+function teachers(){return[...new Set(assignments.map(a=>a[0]))]}
+function setView(v){view=v;['Class','Teacher','All','Data'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
+function fillPicker(){let p=$('picker');p.innerHTML='';
+ let items=view==='class'?CLASSES:view==='teacher'?teachers():[];
+ items.forEach(x=>{let o=document.createElement('option');o.value=o.textContent=x;p.appendChild(o)});
+ p.style.display=items.length?'':'none';}
+function runAuto(){$('status').textContent='排課中…';
+ setTimeout(()=>{let b=autoSchedule(assignments,300);result=b.result;
+  $('status').textContent=`已排 ${result.placed.length} 節，未排 ${result.unplaced.length} 節`;
+  $('issues').textContent=b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突';
+  localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));
+  render();},50);}
+function cellHtml(c){if(!c)return'';return `<b>${c.subj}</b><div class="teacher">${c.teacher}${c.foreign?' ●外師':''}${c.room?'<br>'+c.room:''}</div>`}
+function conflicts(){let bad=new Set(),seen={};
+ (result?result.placed:[]).forEach(c=>{let k=c.teacher+'|'+c.day+'|'+c.period;
+  if(seen[k]){bad.add(k)}seen[k]=1;
+  if(c.room){let r=c.room+'|'+c.day+'|'+c.period;if(seen[r])bad.add(r);seen[r]=1}});
+ return bad;}
+function tableFor(filter,title){
+ let bad=conflicts();let h=`<h2>${title}</h2><table><tr><th>節\\星期</th>${['一','二','三','四','五'].map(d=>`<th>星期${d}</th>`).join('')}</tr>`;
+ for(let p=1;p<=6;p++){h+=`<tr><th>第${p}節</th>`;
+  for(let d=0;d<5;d++){let c=result?result.placed.find(x=>filter(x)&&x.day===d&&x.period===p):null;
+   let conf=c&&(bad.has(c.teacher+'|'+d+'|'+p)||(c.room&&bad.has(c.room+'|'+d+'|'+p)));
+   h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${conf?'conflict':''}" draggable="${!!c}" data-cls="${c?c.cls:''}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${cellHtml(c)}</td>`;}
+  h+='</tr>';}
+ return h+'</table><small>拖拉格子可交換微調，衝突會標紅。</small>';}
+let dragSrc=null;
+function dragCell(e){dragSrc=e.currentTarget.dataset}
+function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return;
+ let a=result.placed.find(c=>c.cls===dragSrc.cls&&c.day==dragSrc.day&&c.period==dragSrc.period);
+ let b=result.placed.find(c=>c.cls===dst.cls&&c.day==dst.day&&c.period==dst.period);
+ if(!a)return;
+ // 同班內交換或移到空格
+ if(dst.cls&&dst.cls!==a.cls){alert('請在同一班課表內拖拉交換');return}
+ let ad=a.day,ap=a.period;a.day=+dst.day;a.period=+dst.period;
+ if(b){b.day=ad;b.period=ap}
+ result.grid={};result.placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
+ let iss=validate(result);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
+ localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));render();}
+
+function runCheck(){
+ if(!result){alert('請先自動排課');return}
+ const issues=[];const P=result.placed;const D='一二三四五';
+ const add=(msg,cls,day,period)=>issues.push({msg,cls,day,period});
+ // 1 老師同節兩班 / 2 教室衝堂 / 外師同節
+ let seen={};
+ P.forEach(c=>{
+  let k=c.teacher+'|'+c.day+'|'+c.period;
+  if(seen[k]&&c.teacher!=='（固定活動）')add(`👩‍🏫 老師衝堂：${c.teacher} 週${D[c.day]}第${c.period}節同時上 ${seen[k].cls} 與 ${c.cls}（${c.subj}）`,c.cls,c.day,c.period);
+  else seen[k]=c;
+  if(c.room){let r='room|'+c.room+'|'+c.day+'|'+c.period;
+   if(seen[r])add(`🏫 教室衝堂：${c.room} 週${D[c.day]}第${c.period}節 ${seen[r].cls} 與 ${c.cls} 同時使用`,c.cls,c.day,c.period);
+   else seen[r]=c;}
+  if(c.foreign){let f='foreign|'+c.day+'|'+c.period;
+   if(seen[f])add(`🌍 外師衝堂：週${D[c.day]}第${c.period}節 ${seen[f].cls} 與 ${c.cls} 同時需要外師`,c.cls,c.day,c.period);
+   else seen[f]=c;
+   // 5 外師時段與單雙週科目
+   if(![1,2,4].includes(c.day))add(`🌍 外師時段錯誤：${c.cls} ${c.subj} 排在週${D[c.day]}第${c.period}節，外師只在週二三五`,c.cls,c.day,c.period);
+   let g=GRADE[c.cls[0]];
+   let okSubj=g<=2?['生活']:g<=4?['健康']:['美勞','健康'];
+   if(!okSubj.includes(c.subj))add(`🌍 外師科目錯誤：${c.cls} 外師課是「${c.subj}」，應為${okSubj.join('或')}（單週低年級生活/高年級美勞、雙週中高年級健康）`,c.cls,c.day,c.period);
+  }
+ });
+ // 3 自然/美勞連堂被拆
+ assignments.forEach(a=>{let[teacher,cls,subj,n,opt={}]=a;
+  if(!opt.double)return;
+  let cells=P.filter(c=>c.cls===cls&&c.subj===subj&&c.teacher===teacher);
+  let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4));
+  if(cells.length>=2&&!hasPair)add(`🔗 連堂被拆：${cls} ${subj}（${teacher}）${cells.length}節沒有兩節連堂`,cls,cells[0].day,cells[0].period);
+ });
+ // 4 週二第5節固定
+ CLASSES.forEach(cls=>{let c=P.find(x=>x.cls===cls&&x.day===1&&x.period===5);
+  let exp=GRADE[cls[0]]<=2?'樂活愛玩客':'綜合';
+  if(!c||c.subj!==exp)add(`📌 固定時段錯誤：${cls} 週二第5節應為「${exp}」，目前是「${c?c.subj:'空堂'}」`,cls,1,5);});
+ // 6 低年級導師每天科任課
+ CLASSES.filter(c=>GRADE[c[0]]<=2).forEach(cls=>{for(let d=0;d<5;d++){
+  let has=P.some(c=>c.cls===cls&&c.day===d&&c.teacher!==HOMEROOM[cls]);
+  if(!has)add(`🧑‍🏫 ${cls} 週${D[d]}導師整天無科任課（低年級導師每天至少一堂）`,cls,d,1);}});
+ // 7 節數排滿（班級+科目；打鼓由生活節數抵扣）
+ let exp={},got={};
+ assignments.forEach(a=>{let k=a[1]+'|'+a[2];exp[k]=(exp[k]||0)+a[3]});
+ P.forEach(c=>{let k=c.cls+'|'+c.subj;got[k]=(got[k]||0)+1});
+ Object.keys(exp).forEach(k=>{let[cls,subj]=k.split('|');let g=got[k]||0;
+  if(subj==='生活')g+=(got[cls+'|打鼓']||0);
+  if(g<exp[k])add(`📚 節數未排滿：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);
+  if(g>exp[k])add(`📚 節數超出：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);});
+ (result.unplaced||[]).forEach(t=>add(`📚 未排入：${t.cls} ${t.subj}（${t.teacher}）`,t.cls,0,1));
+ // 顯示
+ let panel=$('checkPanel');
+ if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、自然教室無衝突、連堂完整、固定時段正確、外師時段正確、低年級導師每天有科任課、節數全數排滿。</div>';}
+ else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
+  issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
+ panel.scrollIntoView({behavior:'smooth'});
+ return issues;
+}
+function jumpTo(cls,day,period){
+ setView('class');$('picker').value=cls;render();
+ let el=document.getElementById('cell-'+cls+'-'+day+'-'+period);
+ if(el){el.classList.add('highlight');el.scrollIntoView({behavior:'smooth',block:'center'});}
+}
+
+function render(){
+ if(view==='data'){let h='<h2>教師任教資料</h2><table><tr><th>老師</th><th>班級</th><th>科目</th><th>節數</th><th></th></tr>';
+  assignments.forEach((a,i)=>{h+=`<tr><td><input value="${a[0]}" onchange="editA(${i},0,this.value)"></td><td><input value="${a[1]}" onchange="editA(${i},1,this.value)"></td><td><input value="${a[2]}" onchange="editA(${i},2,this.value)"></td><td><input type="number" value="${a[3]}" style="width:60px" onchange="editA(${i},3,this.value)"></td><td><button onclick="delA(${i})">刪除</button></td></tr>`});
+  h+='</table><button onclick="addA()">＋新增任教</button>';$('view').innerHTML=h;return;}
+ if(!result){$('view').innerHTML='<p>按「自動排課」開始。</p>';return;}
+ if(view==='class'){let cls=$('picker').value||CLASSES[0];$('view').innerHTML=tableFor(c=>c.cls===cls,cls+' 課表');}
+ else if(view==='teacher'){let t=$('picker').value||teachers()[0];$('view').innerHTML=tableFor(c=>c.teacher===t,t+' 老師課表');}
+ else{$('view').innerHTML=CLASSES.map(cls=>tableFor(c=>c.cls===cls,cls)).join('');}
+}
+function editA(i,k,v){assignments[i][k]=k===3?+v:v;saveA()}
+function delA(i){assignments.splice(i,1);saveA();render()}
+function addA(){assignments.push(['新老師','一甲','國語',1]);saveA();render()}
+function saveA(){localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments))}
+function resetData(){localStorage.removeItem('haihu-schedule-assignments');assignments=ASSIGNMENTS;alert('已還原建入資料，請重新自動排課');}
+function exportExcel(){if(!result){alert('請先自動排課');return}
+ let wb=XLSX.utils.book_new();
+ CLASSES.forEach(cls=>{let rows=[['節','星期一','星期二','星期三','星期四','星期五']];
+  for(let p=1;p<=6;p++){let r=['第'+p+'節'];for(let d=0;d<5;d++){let c=result.placed.find(x=>x.cls===cls&&x.day===d&&x.period===p);r.push(c?c.subj+'（'+c.teacher+'）':'')}rows.push(r)}
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),cls);});
+ let rows=[['班級','星期','節','科目','老師','教室']];
+ result.placed.forEach(c=>rows.push([c.cls,'星期'+'一二三四五'[c.day],c.period,c.subj,c.teacher,c.room]));
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'全校總表');
+ XLSX.writeFile(wb,'海湖國小課表.xlsx');}
+fillPicker();
+let saved=localStorage.getItem('haihu-schedule-result');
+if(saved){let placed=JSON.parse(saved);result={placed,unplaced:[],grid:{}};placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
+ $('status').textContent='已載入上次課表 '+placed.length+' 節';}
+render();
+</script></body></html>
