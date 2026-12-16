@@ -42,7 +42,7 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
-<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、主要是中高年級導師不要連續三節課（硬性衝突，低年級導師除外；科任老師連續三節只列提醒不算衝突；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節；四年級週四游泳固定安排列提醒）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
+<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、主要是中高年級導師不要連續三節課（硬性衝突，低年級導師除外；科任老師連續三節只列提醒不算衝突；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節；四年級週四游泳固定安排列提醒）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。四乙體育2節都是黃俊銘（總23節）；週四第2節五甲創課改張哲溢、黃俊銘改上三甲科創學堂，避免與四乙游泳體育衝堂。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -59,7 +59,7 @@ small{color:#64748b}
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
-if(!['2','3','4','5','6'].includes(localStorage.getItem('haihu-schedule-version'))){
+if(!['2','3','4','5','6','7'].includes(localStorage.getItem('haihu-schedule-version'))){
  const target=c=>GRADE[c[0]]<=2?23:GRADE[c[0]]<=4?29:32;
  CLASSES.forEach(cls=>{let total=assignments.filter(a=>a[1]===cls).reduce((s,a)=>s+a[3],0);
   let adds=GRADE[cls[0]]<=2?[[HOMEROOM[cls],cls,'健康',1]]:GRADE[cls[0]]===5?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'Yu眾不同',1]]:GRADE[cls[0]]===6?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'飛閱時空',1]]:[];
@@ -67,12 +67,31 @@ if(!['2','3','4','5','6'].includes(localStorage.getItem('haihu-schedule-version'
  localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
 }
-if(localStorage.getItem('haihu-schedule-version')!=='6'){
+if(!['6','7'].includes(localStorage.getItem('haihu-schedule-version'))){
  // 資料修正：低年級健康改導師上（課表PDF僅格式參考）；舊課表清除，請重新自動排課
  assignments=assignments.map(a=>(a[0]==='黃俊銘'&&GRADE[a[1][0]]<=2&&a[2]==='健康')?[HOMEROOM[a[1]],a[1],a[2],a[3],a[4]].filter(x=>x!==undefined):a);
  localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
  localStorage.setItem('haihu-schedule-version','6');
+}
+if(localStorage.getItem('haihu-schedule-version')!=='7'){
+ // 資料修正：四乙體育2節都是黃俊銘（移除陳嘉雄1節，黃俊銘總23節）；
+ // 週四第2節四乙游泳體育與五甲創課同為黃俊銘會衝堂，五甲科創學堂改張哲溢、黃俊銘改上三甲科創學堂（互換1節，總節數與創課時段不變）
+ // 只在舊建入資料型態存在時套用，避免重複執行或覆蓋使用者已編輯的資料
+ if(assignments.some(a=>a[0]==='陳嘉雄'&&a[1]==='四乙'&&a[2]==='體育')){
+  assignments=assignments.filter(a=>!(a[0]==='陳嘉雄'&&a[1]==='四乙'&&a[2]==='體育'));
+  assignments=assignments.map(a=>(a[0]==='黃俊銘'&&a[1]==='四乙'&&a[2]==='體育')?[a[0],a[1],a[2],2,a[4]].filter(x=>x!==undefined):a);
+ }
+ if(assignments.some(a=>a[0]==='黃俊銘'&&a[1]==='五甲'&&a[2]==='科創學堂')
+   &&assignments.some(a=>a[0]==='張哲溢'&&a[1]==='三甲'&&a[2]==='科創學堂')){
+  assignments=assignments.map(a=>{
+   if(a[0]==='黃俊銘'&&a[1]==='五甲'&&a[2]==='科創學堂')return['張哲溢',a[1],a[2],a[3],a[4]].filter(x=>x!==undefined);
+   if(a[0]==='張哲溢'&&a[1]==='三甲'&&a[2]==='科創學堂')return['黃俊銘',a[1],a[2],a[3],a[4]].filter(x=>x!==undefined);
+   return a;});
+ }
+ localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
+ localStorage.removeItem('haihu-schedule-result');
+ localStorage.setItem('haihu-schedule-version','7');
 }
 let resourceLocks=[];
 try{resourceLocks=normLocks(JSON.parse(localStorage.getItem('haihu-schedule-resource-locks')||'[]'))}catch(e){resourceLocks=[]}
