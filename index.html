@@ -37,7 +37,7 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
-<div><small>規則：一天6節、低年級僅週二下午、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、打鼓/創課/各語固定時段。</small></div>
+<div><small>規則：一天6節、低年級僅週二下午、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、打鼓/創課/各語固定時段、四年級週四游泳（第2節體育、第3/4節導師課）。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -90,6 +90,12 @@ function conflicts(){let bad=new Set(),seen={};
  // 固定時段被其他課占用（固定課被拖走後留下的格子也標紅）
  FIXED.forEach(([cls,d,p,subj])=>{let c=result.grid[cls+'|'+d+'|'+p];
   if(c&&c.subj!==subj)bad.add(c);});
+ // 四年級週四游泳課：第2節體育、第3/4節導師課，拖離即標紅
+ result.placed.forEach(c=>{
+  if(GRADE[c.cls[0]]===4&&c.day===3){
+   if(c.period===2&&c.subj!=='體育')bad.add(c);
+   if((c.period===3||c.period===4)&&c.teacher!==HOMEROOM[c.cls])bad.add(c);
+  }});
  return bad;}
 function tableFor(filter,title){
  let bad=conflicts();let h=`<h2>${title}</h2><table><tr><th>節\\星期</th>${['一','二','三','四','五'].map(d=>`<th>星期${d}</th>`).join('')}</tr>`;
@@ -117,7 +123,7 @@ function runCheck(){
  if(!result){alert('請先自動排課');return}
  const issues=checkAll(result,assignments);
  let panel=$('checkPanel');
- if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、打鼓/創課/各語固定時段正確、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、節數全數排滿。</div>';}
+ if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、打鼓/創課/各語固定時段正確、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
  else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
   issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
  panel.scrollIntoView({behavior:'smooth'});

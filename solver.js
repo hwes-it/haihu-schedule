@@ -11,6 +11,8 @@ const FIXED=[ // [班級,星期0-4,節,科目,老師或null]
  ["一甲",1,2,"打鼓",null],["一乙",1,3,"打鼓",null],["一丙",1,4,"打鼓",null],
  // 創課（科創學堂）
  ["五甲",3,2,"科創學堂",null],["五乙",3,3,"科創學堂",null],["六甲",3,4,"科創學堂",null],["六乙",3,5,"科創學堂",null],["六丙",3,6,"科創學堂",null],
+ // 四年級週四游泳課：第2節必須體育（第3、4節導師課在 solve 預排、checkAll 核對）
+ ...CLASSES.filter(c=>GRADE[c[0]]===4).map(c=>[c,3,2,"體育",null]),
 ];
 function solve(assignments,seed){
  let rnd=mulberry(seed);
@@ -29,6 +31,17 @@ function solve(assignments,seed){
    let orig=i>=0?tasks.splice(i,1)[0]:null; let t=orig?{...orig,subj,teacher:teacher||(subj==="打鼓"?"（固定活動）":orig.teacher)}:{teacher:teacher||"（固定活動）",cls,subj,len:1,opt:{}};
    place(t,d,p,true);
  });
+ // 四年級週四游泳課：第3、4節預排該班導師的課（優先國語/數學等導師主科，避開外師協同課）
+ CLASSES.filter(c=>GRADE[c[0]]===4).forEach(cls=>{
+   [3,4].forEach(p=>{
+     if(grid[key(cls,3,p)])return;
+     let pref=["國語","數學","社會","神機妙算","飛閱時空","綜合"];
+     let i=-1;
+     for(let s of pref){i=tasks.findIndex(t=>t.cls===cls&&t.teacher===HOMEROOM[cls]&&t.subj===s&&t.len===1&&!t.opt.foreign);if(i>=0)break;}
+     if(i<0)i=tasks.findIndex(t=>t.cls===cls&&t.teacher===HOMEROOM[cls]&&t.len===1&&!t.opt.foreign);
+     if(i>=0)place(tasks.splice(i,1)[0],3,p,true);
+   });
+ });
  function can(t,d,p){
    for(let k=0;k<t.len;k++){let pp=p+k;if(pp>6)return false;
      if(GRADE[t.cls[0]]<=2&&pp>4&&d!==1)return false;
@@ -39,6 +52,8 @@ function solve(assignments,seed){
      if(t.opt.foreign&&foreignBusy[d+"|"+pp])return false;
      if(t.opt.foreign&&![1,2,4].includes(d))return false;
      if(t.subj==="本土語"&&GRADE[t.cls[0]]===1&&d===1)return false;
+     // 四年級週四游泳：第3、4節只排導師課
+     if(GRADE[t.cls[0]]===4&&d===3&&(pp===3||pp===4)&&t.teacher!==HOMEROOM[t.cls])return false;
    }
    if(t.len===2&&(p===4))return false; // 連堂不跨午休
    return true;
@@ -142,6 +157,7 @@ function checkAll(result,assignments){
  // 固定課程時段：打鼓、創課（五六年級科創學堂）、各語（二年級以上本土語）、週二第5節
  const fixedSet=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
  FIXED.forEach(([cls,d,p,subj])=>{
+  if(GRADE[cls[0]]===4&&d===3&&p===2&&subj==="體育")return; // 游泳規則下方專門判定，避免重複訊息
   let c=grid[cls+"|"+d+"|"+p];
   if(!c||c.subj!==subj)
    add(`📌 固定課程被移動：${cls} 週${D[d]}第${p}節應為「${subj}」，目前是「${c?c.subj:"空堂"}」`,cls,d,p);
@@ -154,6 +170,17 @@ function checkAll(result,assignments){
    let home=FIXED.find(([cls,d,p,subj])=>cls===c.cls&&subj===c.subj);
    add(`📌 ${name}不在固定時段：${c.cls} ${c.subj} 目前在週${D[c.day]}第${c.period}節`+(home?`，固定時段是週${D[home[1]]}第${home[2]}節`:""),c.cls,c.day,c.period);
   }
+ });
+ // 四年級週四游泳課：第2節體育、第3/4節導師課
+ CLASSES.filter(c=>GRADE[c[0]]===4).forEach(cls=>{
+  let c2=grid[cls+"|3|2"];
+  if(!c2||c2.subj!=="體育")
+   add(`🏊 游泳課規則：${cls} 週四第2節必須是體育課，目前是「${c2?c2.subj+"（"+c2.teacher+"）":"空堂"}」`,cls,3,2);
+  [3,4].forEach(p=>{
+   let c=grid[cls+"|3|"+p];
+   if(!c||c.teacher!==HOMEROOM[cls])
+    add(`🏊 游泳課規則：${cls} 週四第${p}節必須是導師（${HOMEROOM[cls]}）的課，目前是「${c?c.subj+"（"+c.teacher+"）":"空堂"}」`,cls,3,p);
+  });
  });
  if(assignments){
   // 自然/美勞連堂被拆
