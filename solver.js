@@ -3,7 +3,8 @@ if(typeof module!=="undefined"){const _d=require("./data.js");global.CLASSES=_d.
 // 一天7節：上午第1-4節、下午第5-7節。下午上課日依114學年度課表：低年級僅週二、中年級週一二四、高年級週一二四五（週三全校下午無課）
 const AFTERNOON_DAYS={1:[1],2:[1],3:[0,1,3],4:[0,1,3],5:[0,1,3,4],6:[0,1,3,4]};
 function isSlot(cls,d,p){if(p<1||p>7||d<0||d>4)return false;if(p<=4)return true;return AFTERNOON_DAYS[GRADE[cls[0]]].includes(d)}
-function slotsFor(cls){const s=[];for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(isSlot(cls,d,p))s.push([d,p]);return s}
+const CLASS_SLOTS={};
+function slotsFor(cls){if(!CLASS_SLOTS[cls]){const s=[];for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(isSlot(cls,d,p))s.push([d,p]);CLASS_SLOTS[cls]=s;}return CLASS_SLOTS[cls]}
 const FIXED=[ // [班級,星期0-4,節,科目,老師或null]
  // 週二第5節全校固定
  ...CLASSES.map(c=>[c,1,5,GRADE[c[0]]<=2?"樂活愛玩客":"綜合",HOMEROOM[c]]),
@@ -22,6 +23,36 @@ const FIXED=[ // [班級,星期0-4,節,科目,老師或null]
  ...CLASSES.filter(c=>GRADE[c[0]]===4).map(c=>[c,3,2,"體育",null]),
 ];
 const FEATURE="音樂特色課";
+// 同一個老師不要連續三節課（低年級導師除外）：午休（第4→5節，約70分鐘）算中斷，
+// 整潔活動（第6→7節，僅20分鐘且老師常需指導）不算休息，故連續區間為上午第1-4節、下午第5-7節。
+const CONSEC_BLOCKS=[[1,2,3,4],[5,6,7]];
+const LOW_HOMEROOMS=new Set(CLASSES.filter(c=>GRADE[c[0]]<=2).map(c=>HOMEROOM[c]));
+const FIXED_SET=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
+const FEATURE_GROUPS={};
+FIXED.filter(([cls,d,p,subj])=>subj===FEATURE).forEach(([cls,d,p])=>{let k=d+"|"+p;(FEATURE_GROUPS[k]=FEATURE_GROUPS[k]||[]).push(cls)});
+function consecutiveRuns(placed){
+ let byTeacherDay={};
+ placed.forEach(c=>{
+  if(!c.teacher||c.teacher==="（固定活動）"||LOW_HOMEROOMS.has(c.teacher))return;
+  let k=c.teacher+"|"+c.day;(byTeacherDay[k]=byTeacherDay[k]||{})[c.period]=c;});
+ let runs=[];
+ Object.entries(byTeacherDay).forEach(([k,per])=>{
+  let[teacher,day]=k.split("|");day=+day;
+  CONSEC_BLOCKS.forEach(block=>{
+   let run=[];
+   block.forEach(p=>{if(per[p])run.push(per[p]);
+    else{if(run.length>=3)runs.push({teacher,day,periods:run.map(c=>c.period),cells:run.slice()});run=[];}});
+   if(run.length>=3)runs.push({teacher,day,periods:run.map(c=>c.period),cells:run.slice()});
+  });});
+ return runs;
+}
+// 候選時段放入後，該老師當天最長連續節數（求解器避開連續三節用）
+function maxRunWith(busySet,periods){
+ let set=new Set(busySet);periods.forEach(p=>set.add(p));let best=0;
+ CONSEC_BLOCKS.forEach(block=>{let run=0;
+  block.forEach(p=>{run=set.has(p)?run+1:0;if(run>best)best=run;});});
+ return best;
+}
 function normSubj(subj){return subj==="打鼓"?FEATURE:subj}
 function normLocks(locks){let seen=new Set(),out=[];
  (locks||[]).forEach(l=>{if(!l||!CLASSES.includes(l.cls))return;let d=+l.day,pp=+l.period;
@@ -101,25 +132,36 @@ function solve(assignments,seed,resourceLocks){
    return score(a)-score(b)||rnd()-.5;
  });
  // 每日節數計數（均衡）
- let dayCount={};
- placed.forEach(c=>{dayCount[c.teacher+"|"+c.day]=(dayCount[c.teacher+"|"+c.day]||0)+1});
+ let dayCount={},classDaySubj={},classDaySpec={};
+ placed.forEach(c=>{dayCount[c.teacher+"|"+c.day]=(dayCount[c.teacher+"|"+c.day]||0)+1;
+   classDaySubj[c.cls+"|"+c.day+"|"+c.subj]=1;
+   if(c.teacher!==HOMEROOM[c.cls])classDaySpec[c.cls+"|"+c.day]=1;});
  tasks.forEach(t=>{
    let cands=[];
-   for(let d=0;d<5;d++)for(let p=1;p<=7;p++)if(can(t,d,p)){
+   for(let d=0;d<5;d++){
+     let busy=LOW_HOMEROOMS.has(t.teacher)?null:[1,2,3,4,5,6,7].filter(pp=>teacherBusy[t.teacher+"|"+d+"|"+pp]);
+     for(let p=1;p<=7;p++)if(can(t,d,p)){
      let s=rnd()*2+(dayCount[t.teacher+"|"+d]||0)*3;
+     // 同一個老師不要連續三節課（低年級導師除外）：造成連續三節的時段重罰，連續兩節輕罰
+     // （罰分而非硬擋，避免貪婪排課卡死未排入；排滿後再由 improveConsecutive 交換修復）
+     if(busy){
+       let run=maxRunWith(busy,t.len===2?[p,p+1]:[p]);
+       if(run>=3)s+=60*(run-2);else if(run===2)s+=6;
+     }
      // 同科目同日避免重複（連堂除外）
-     if(slotsFor(t.cls).some(([dd,pp])=>dd===d&&grid[key(t.cls,dd,pp)]&&grid[key(t.cls,dd,pp)].subj===t.subj))s+=4;
+     if(classDaySubj[t.cls+"|"+d+"|"+t.subj])s+=4;
      // 低年級導師每天至少一堂科任：科任課優先補沒有科任的日子
      if(GRADE[t.cls[0]]<=2&&t.teacher!==HOMEROOM[t.cls]){
-       let hasSpec=[1,2,3,4,5,6,7].some(pp=>{let c=grid[key(t.cls,d,pp)];return c&&c.teacher!==HOMEROOM[t.cls]});
-       s+=hasSpec?40:-20;
+       s+=classDaySpec[t.cls+"|"+d]?40:-20;
      }
      cands.push([s,d,p]);
-   }
+   }}
    if(!cands.length){unplaced.push(t);return}
    cands.sort((a,b)=>a[0]-b[0]);
    let[,d,p]=cands[0];place(t,d,p,false);
    dayCount[t.teacher+"|"+d]=(dayCount[t.teacher+"|"+d]||0)+t.len;
+   classDaySubj[t.cls+"|"+d+"|"+t.subj]=1;
+   if(t.teacher!==HOMEROOM[t.cls])classDaySpec[t.cls+"|"+d]=1;
  });
  return{grid,placed,unplaced};
 }
@@ -202,16 +244,14 @@ function checkAll(result,assignments,resourceLocks){
   else if(c.teacher!==HOMEROOM[l.cls])
    add(`🔒 資源班鎖定衝突：${l.cls} 週${D[l.day]}第${l.period}節是資源班抽離鎖定格，目前排「${c.subj}（${c.teacher}）」，應保留導師（${HOMEROOM[l.cls]}）的課、科任課避開`,l.cls,l.day,l.period);});
  // 音樂特色課多班同節：只有綁定的合班組合可以同節，其餘同節＝老師/場地衝堂
- let drum={},allowedGroups={};
- FIXED.filter(([cls,d,p,subj])=>subj===FEATURE).forEach(([cls,d,p])=>{let k=d+"|"+p;(allowedGroups[k]=allowedGroups[k]||[]).push(cls)});
+ let drum={};
  placed.filter(c=>normSubj(c.subj)===FEATURE).forEach(c=>{let k=c.day+"|"+c.period;(drum[k]=drum[k]||[]).push(c)});
  Object.entries(drum).forEach(([k,list])=>{
-  let allowed=(allowedGroups[k]||[]).slice().sort().join(",");
+  let allowed=(FEATURE_GROUPS[k]||[]).slice().sort().join(",");
   let actual=list.map(c=>c.cls).sort().join(",");
   if(list.length>1&&actual!==allowed)
    add(`🎵 音樂特色課衝堂：週${D[list[0].day]}第${list[0].period}節 ${list.map(c=>c.cls).join("、")} 同時上音樂特色課（只有綁定合班可以同節）`,list[list.length-1].cls,list[0].day,list[0].period);});
  // 固定課程時段（先綁定）：音樂特色課、創客/創課（五六年級科創學堂）、本土語（二年級以上）、週二第5節；資源班鎖定另查
- const fixedSet=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
  FIXED.forEach(([cls,d,p,subj])=>{
   if(GRADE[cls[0]]===4&&d===3&&p===2&&subj==="體育")return; // 游泳規則下方專門判定，避免重複訊息
   let c=grid[cls+"|"+d+"|"+p];
@@ -221,7 +261,7 @@ function checkAll(result,assignments,resourceLocks){
  placed.forEach(c=>{
   let g=GRADE[c.cls[0]];
   let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==="科創學堂"&&g>=5)||(c.subj==="本土語"&&g>=2);
-  if(isFixedCourse&&!fixedSet.has(c.cls+"|"+c.day+"|"+c.period+"|"+normSubj(c.subj))){
+  if(isFixedCourse&&!FIXED_SET.has(c.cls+"|"+c.day+"|"+c.period+"|"+normSubj(c.subj))){
    let name=normSubj(c.subj)===FEATURE?"音樂特色課":c.subj==="科創學堂"?"創客（創課）":"本土語";
    let home=FIXED.find(([cls,d,p,subj])=>cls===c.cls&&subj===normSubj(c.subj));
    add(`📌 ${name}不在固定時段：${c.cls} ${c.subj} 目前在週${D[c.day]}第${c.period}節`+(home?`，固定時段是週${D[home[1]]}第${home[2]}節`:""),c.cls,c.day,c.period);
@@ -240,9 +280,10 @@ function checkAll(result,assignments,resourceLocks){
  });
  if(assignments){
   // 自然/美勞連堂被拆
+  let cellMap={};placed.forEach(c=>{let k=c.cls+"|"+c.subj+"|"+c.teacher;(cellMap[k]=cellMap[k]||[]).push(c)});
   assignments.forEach(a=>{let[teacher,cls,subj,n,opt={}]=a;
    if(!opt.double)return;
-   let cells=placed.filter(c=>c.cls===cls&&c.subj===subj&&c.teacher===teacher);
+   let cells=cellMap[cls+"|"+subj+"|"+teacher]||[];
    let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4&&c.period!==6));
    if(cells.length>=2&&!hasPair)add(`🔗 連堂被拆：${cls} ${subj}（${teacher}）${cells.length}節沒有兩節連堂`,cls,cells[0].day,cells[0].period);
   });
@@ -258,10 +299,50 @@ function checkAll(result,assignments,resourceLocks){
  CLASSES.filter(c=>GRADE[c[0]]<=2).forEach(cls=>{for(let d=0;d<5;d++){
    let has=placed.some(c=>c.cls===cls&&c.day===d&&c.teacher!==HOMEROOM[cls]);
    if(!has)add(`🧑‍🏫 ${cls} 週${D[d]}導師整天無科任課（低年級導師每天至少一堂）`,cls,d,1);}});
+ // 同一個老師不要連續三節課（低年級導師除外；午休算中斷，整潔活動不算）
+ consecutiveRuns(placed).forEach(r=>{
+   let desc=r.cells.map(c=>`第${c.period}節${c.cls}${normSubj(c.subj)}`).join("、");
+   add(`⏰ 老師連續${r.periods.length}節課：${r.teacher} 週${D[r.day]}${desc}（同一老師不要連續三節，低年級導師除外）`,
+     r.cells[0].cls,r.day,r.periods[0]);});
  return issues;
 }
 function validate(result,assignments,resourceLocks){
  return checkAll(result,assignments,resourceLocks).map(i=>i.msg);
+}
+// 連續三節修復：同班內交換兩格時段（不動固定課/資源班鎖定/游泳時段），只接受能減少總問題數的交換
+function improveConsecutive(result,assignments,resourceLocks){
+ const lockSet=new Set(normLocks(resourceLocks).map(l=>l.cls+"|"+l.day+"|"+l.period));
+ const movable=c=>!c.fixed&&!c.resourceLock&&!lockSet.has(c.cls+"|"+c.day+"|"+c.period)
+   &&!(GRADE[c.cls[0]]===4&&c.day===3&&c.period>=2&&c.period<=4);
+ // 其他衝突權重遠高於連續三節，避免用衝堂換取消連續
+ const objective=r=>{let iss=checkAll(r,assignments,resourceLocks);
+   let consec=iss.filter(i=>i.msg.startsWith("⏰")).length;
+   return (iss.length-consec)*10
+     +consecutiveRuns(r.placed).reduce((s,run)=>s+(run.periods.length-2),0);};
+ const rebuild=()=>{result.grid={};result.placed.forEach(c=>result.grid[c.cls+"|"+c.day+"|"+c.period]=c);};
+ let cur=objective(result),evals=0;
+ for(let iter=0;iter<80&&cur>0&&evals<4000;iter++){
+  let runCells=[...new Set(consecutiveRuns(result.placed).flatMap(r=>r.cells))].filter(movable);
+  if(!runCells.length)break;
+  let improved=false;
+  outer:
+  for(let a of runCells){
+   // 交換對象：同班、不同老師的其他格（交換後各班科目節數不變）；優先不同天、導師/科任互換
+   let partners=result.placed.filter(c=>c!==a&&movable(c)&&c.cls===a.cls&&c.teacher!==a.teacher)
+     .sort((x,y)=>((x.day===a.day)-(y.day===a.day))
+       ||(((x.teacher===HOMEROOM[a.cls])===(a.teacher===HOMEROOM[a.cls]))
+          -((y.teacher===HOMEROOM[a.cls])===(a.teacher===HOMEROOM[a.cls]))));
+   for(let b of partners){
+    if(++evals>4000)break outer;
+    let ad=a.day,ap=a.period;a.day=b.day;a.period=b.period;b.day=ad;b.period=ap;rebuild();
+    let obj=objective(result);
+    if(obj<cur){cur=obj;improved=true;break outer;}
+    let bd=a.day,bp=a.period;a.day=b.day;a.period=b.period;b.day=bd;b.period=bp;rebuild();
+   }
+  }
+  if(!improved)break;
+ }
+ return result;
 }
 function autoSchedule(assignments,tries=300,resourceLocks){
  let best=null;
@@ -269,11 +350,16 @@ function autoSchedule(assignments,tries=300,resourceLocks){
    let score=r.unplaced.length*100+iss.length;
    if(!best||score<best.score)best={result:r,issues:iss,score};
    if(score===0)break;}
+ if(best&&best.score>0){
+   improveConsecutive(best.result,assignments,resourceLocks);
+   best.issues=validate(best.result,assignments,resourceLocks);
+   best.score=best.result.unplaced.length*100+best.issues.length;
+ }
  return best;
 }
 if(typeof module!=="undefined"){const d=require("./data.js");
- module.exports={solve,validate,checkAll,autoSchedule,FIXED,slotsFor,isSlot,AFTERNOON_DAYS,FEATURE,normSubj,normLocks};
- if(require.main===module){let b=autoSchedule(d.ASSIGNMENTS,500);
+ module.exports={solve,validate,checkAll,autoSchedule,FIXED,slotsFor,isSlot,AFTERNOON_DAYS,FEATURE,normSubj,normLocks,consecutiveRuns,CONSEC_BLOCKS,LOW_HOMEROOMS};
+ if(require.main===module){let b=autoSchedule(d.ASSIGNMENTS,60);
    let total=d.ASSIGNMENTS.reduce((s,a)=>s+a[3],0);
    console.log("總節數",total,"已排",b.result.placed.length,"未排",b.result.unplaced.length);
    console.log("問題",b.issues.length);b.issues.slice(0,30).forEach(x=>console.log(x));}}

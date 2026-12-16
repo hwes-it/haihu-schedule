@@ -39,7 +39,7 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
-<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
+<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午、同一個老師不要連續三節課（低年級導師除外；午休算中斷，整潔活動不算休息，下午第5-7節連上也算連續三節）。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -56,7 +56,7 @@ small{color:#64748b}
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
-if(!['2','3'].includes(localStorage.getItem('haihu-schedule-version'))){
+if(!['2','3','4'].includes(localStorage.getItem('haihu-schedule-version'))){
  const target=c=>GRADE[c[0]]<=2?23:GRADE[c[0]]<=4?29:32;
  CLASSES.forEach(cls=>{let total=assignments.filter(a=>a[1]===cls).reduce((s,a)=>s+a[3],0);
   let adds=GRADE[cls[0]]<=2?[['黃俊銘',cls,'健康',1]]:GRADE[cls[0]]===5?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'Yu眾不同',1]]:GRADE[cls[0]]===6?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'飛閱時空',1]]:[];
@@ -64,10 +64,10 @@ if(!['2','3'].includes(localStorage.getItem('haihu-schedule-version'))){
  localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
 }
-if(localStorage.getItem('haihu-schedule-version')!=='3'){
- // 綁定規則更新（音樂特色課合班時段、音樂課週三四五上午、資源班先排）：舊課表清除，請重新自動排課
+if(localStorage.getItem('haihu-schedule-version')!=='4'){
+ // 規則更新（綁定/音樂課時段/資源班先排/老師不連續三節）：舊課表清除，請重新自動排課
  localStorage.removeItem('haihu-schedule-result');
- localStorage.setItem('haihu-schedule-version','3');
+ localStorage.setItem('haihu-schedule-version','4');
 }
 let resourceLocks=[];
 try{resourceLocks=normLocks(JSON.parse(localStorage.getItem('haihu-schedule-resource-locks')||'[]'))}catch(e){resourceLocks=[]}
@@ -83,7 +83,7 @@ function fillPicker(){let p=$('picker');p.innerHTML='';
  items.forEach(x=>{let o=document.createElement('option');o.value=o.textContent=x;p.appendChild(o)});
  p.style.display=items.length?'':'none';}
 function runAuto(){$('status').textContent='排課中…';
- setTimeout(()=>{let b=autoSchedule(assignments,300,resourceLocks);result=b.result;
+ setTimeout(()=>{let b=autoSchedule(assignments,40,resourceLocks);result=b.result;
   $('status').textContent=`已排 ${result.placed.length} 節，未排 ${result.unplaced.length} 節`;
   $('issues').textContent=b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突';
   localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));
@@ -119,6 +119,8 @@ function conflicts(){let bad=new Set(),seen={};
  Object.entries(feat).forEach(([k,list])=>{
   if(list.length>1&&list.map(c=>c.cls).sort().join(',')!==(allowed[k]||[]).slice().sort().join(','))list.forEach(c=>bad.add(c));});
  result.placed.forEach(c=>{if(!isSlot(c.cls,c.day,c.period))bad.add(c);});
+ // 同一個老師連續三節課（低年級導師除外）標紅
+ consecutiveRuns(result.placed).forEach(r=>r.cells.forEach(c=>bad.add(c)));
  // 四年級週四游泳課：第2節體育、第3/4節導師課，拖離即標紅
  result.placed.forEach(c=>{
   if(GRADE[c.cls[0]]===4&&c.day===3){
@@ -154,7 +156,7 @@ function runCheck(){
  if(!result){alert('請先自動排課');return}
  const issues=checkAll(result,assignments,resourceLocks);
  let panel=$('checkPanel');
- if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
+ if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、無老師連續三節課（低年級導師除外）、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
  else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
   issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
  panel.scrollIntoView({behavior:'smooth'});
