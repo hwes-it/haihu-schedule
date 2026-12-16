@@ -109,29 +109,88 @@ function repair(result){
  result.grid={};placed.forEach(c=>result.grid[c.cls+"|"+c.day+"|"+c.period]=c);
  return result;
 }
-function validate(result){
- let issues=[];let{grid,placed,unplaced}=result;
- unplaced.forEach(t=>issues.push(`未排入：${t.cls} ${t.subj}（${t.teacher}）`));
- // 老師/教室衝堂
+// 統一衝堂核對：拖拉即時檢查（validate）與全校核對（index runCheck）共用
+function checkAll(result,assignments){
+ let issues=[];let{grid,placed,unplaced}=result;const D="一二三四五";
+ const add=(msg,cls,day,period)=>issues.push({msg,cls,day,period});
+ (unplaced||[]).forEach(t=>add(`📚 未排入：${t.cls} ${t.subj}（${t.teacher}）`,t.cls,0,1));
+ // 老師衝堂 / 教室衝堂 / 外師衝堂與時段
  let seen={};
- placed.forEach(c=>{let k=c.teacher+"|"+c.day+"|"+c.period;if(seen[k])issues.push(`老師衝堂：${c.teacher} 週${c.day+1}第${c.period}節`);seen[k]=1;
-   if(c.room){let r=c.room+"|"+c.day+"|"+c.period;if(seen[r])issues.push(`教室衝堂：${c.room} 週${c.day+1}第${c.period}節`);seen[r]=1}});
- // 低年級導師每天科任
+ placed.forEach(c=>{
+  if(c.teacher!=="（固定活動）"){
+   let k=c.teacher+"|"+c.day+"|"+c.period;
+   if(seen[k])add(`👩‍🏫 老師衝堂：${c.teacher} 週${D[c.day]}第${c.period}節同時上 ${seen[k].cls} 與 ${c.cls}（${c.subj}）`,c.cls,c.day,c.period);
+   else seen[k]=c;
+  }
+  if(c.room){let r="room|"+c.room+"|"+c.day+"|"+c.period;
+   if(seen[r])add(`🏫 教室衝堂：${c.room} 週${D[c.day]}第${c.period}節 ${seen[r].cls} 與 ${c.cls} 同時使用`,c.cls,c.day,c.period);
+   else seen[r]=c;}
+  if(c.foreign){let f="foreign|"+c.day+"|"+c.period;
+   if(seen[f])add(`🌍 外師衝堂：週${D[c.day]}第${c.period}節 ${seen[f].cls} 與 ${c.cls} 同時需要外師`,c.cls,c.day,c.period);
+   else seen[f]=c;
+   if(![1,2,4].includes(c.day))add(`🌍 外師時段錯誤：${c.cls} ${c.subj} 排在週${D[c.day]}第${c.period}節，外師只在週二三五`,c.cls,c.day,c.period);
+   let g=GRADE[c.cls[0]];
+   let okSubj=g<=2?["生活"]:g<=4?["健康"]:["美勞","健康"];
+   if(!okSubj.includes(c.subj))add(`🌍 外師科目錯誤：${c.cls} 外師課是「${c.subj}」，應為${okSubj.join("或")}（單週低年級生活/高年級美勞、雙週中高年級健康）`,c.cls,c.day,c.period);
+  }
+ });
+ // 打鼓多班同節＝打鼓老師/場地衝堂（打鼓老師欄為「（固定活動）」，不能用老師衝堂判定）
+ let drum={};
+ placed.filter(c=>c.subj==="打鼓").forEach(c=>{let k=c.day+"|"+c.period;(drum[k]=drum[k]||[]).push(c)});
+ Object.values(drum).forEach(list=>{if(list.length>1)
+  add(`🥁 打鼓衝堂：週${D[list[0].day]}第${list[0].period}節 ${list.map(c=>c.cls).join("、")} 同時打鼓（打鼓老師/場地只有一組）`,list[list.length-1].cls,list[0].day,list[0].period);});
+ // 固定課程時段：打鼓、創課（五六年級科創學堂）、各語（二年級以上本土語）、週二第5節
+ const fixedSet=new Set(FIXED.map(([cls,d,p,subj])=>cls+"|"+d+"|"+p+"|"+subj));
+ FIXED.forEach(([cls,d,p,subj])=>{
+  let c=grid[cls+"|"+d+"|"+p];
+  if(!c||c.subj!==subj)
+   add(`📌 固定課程被移動：${cls} 週${D[d]}第${p}節應為「${subj}」，目前是「${c?c.subj:"空堂"}」`,cls,d,p);
+ });
+ placed.forEach(c=>{
+  let g=GRADE[c.cls[0]];
+  let isFixedCourse=c.subj==="打鼓"||(c.subj==="科創學堂"&&g>=5)||(c.subj==="本土語"&&g>=2);
+  if(isFixedCourse&&!fixedSet.has(c.cls+"|"+c.day+"|"+c.period+"|"+c.subj)){
+   let name=c.subj==="打鼓"?"打鼓":c.subj==="科創學堂"?"創課":"各語";
+   let home=FIXED.find(([cls,d,p,subj])=>cls===c.cls&&subj===c.subj);
+   add(`📌 ${name}不在固定時段：${c.cls} ${c.subj} 目前在週${D[c.day]}第${c.period}節`+(home?`，固定時段是週${D[home[1]]}第${home[2]}節`:""),c.cls,c.day,c.period);
+  }
+ });
+ if(assignments){
+  // 自然/美勞連堂被拆
+  assignments.forEach(a=>{let[teacher,cls,subj,n,opt={}]=a;
+   if(!opt.double)return;
+   let cells=placed.filter(c=>c.cls===cls&&c.subj===subj&&c.teacher===teacher);
+   let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4));
+   if(cells.length>=2&&!hasPair)add(`🔗 連堂被拆：${cls} ${subj}（${teacher}）${cells.length}節沒有兩節連堂`,cls,cells[0].day,cells[0].period);
+  });
+  // 節數排滿（打鼓由生活節數抵扣）
+  let exp={},got={};
+  assignments.forEach(a=>{let k=a[1]+"|"+a[2];exp[k]=(exp[k]||0)+a[3]});
+  placed.forEach(c=>{let k=c.cls+"|"+c.subj;got[k]=(got[k]||0)+1});
+  Object.keys(exp).forEach(k=>{let[cls,subj]=k.split("|");let g=got[k]||0;
+   if(subj==="生活")g+=(got[cls+"|打鼓"]||0);
+   if(g<exp[k])add(`📚 節數未排滿：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);
+   if(g>exp[k])add(`📚 節數超出：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);});
+ }
+ // 低年級導師每天科任課
  CLASSES.filter(c=>GRADE[c[0]]<=2).forEach(cls=>{for(let d=0;d<5;d++){
-   let has=[1,2,3,4,5,6].some(p=>{let c=grid[cls+"|"+d+"|"+p];return c&&c.teacher!==HOMEROOM[cls]});
-   if(!has)issues.push(`${cls} 週${d+1} 導師整天無科任課`);}});
+   let has=placed.some(c=>c.cls===cls&&c.day===d&&c.teacher!==HOMEROOM[cls]);
+   if(!has)add(`🧑‍🏫 ${cls} 週${D[d]}導師整天無科任課（低年級導師每天至少一堂）`,cls,d,1);}});
  return issues;
+}
+function validate(result,assignments){
+ return checkAll(result,assignments).map(i=>i.msg);
 }
 function autoSchedule(assignments,tries=300){
  let best=null;
- for(let i=0;i<tries;i++){let r=repair(solve(assignments,1000+i*77));let iss=validate(r);
+ for(let i=0;i<tries;i++){let r=repair(solve(assignments,1000+i*77));let iss=validate(r,assignments);
    let score=r.unplaced.length*100+iss.length;
    if(!best||score<best.score)best={result:r,issues:iss,score};
    if(score===0)break;}
  return best;
 }
 if(typeof module!=="undefined"){const d=require("./data.js");
- module.exports={solve,validate,autoSchedule,FIXED,slotsFor};
+ module.exports={solve,validate,checkAll,autoSchedule,FIXED,slotsFor};
  if(require.main===module){let b=autoSchedule(d.ASSIGNMENTS,500);
    let total=d.ASSIGNMENTS.reduce((s,a)=>s+a[3],0);
    console.log("總節數",total,"已排",b.result.placed.length,"未排",b.result.unplaced.length);

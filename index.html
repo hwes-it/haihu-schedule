@@ -69,15 +69,33 @@ function runAuto(){$('status').textContent='排課中…';
   render();},50);}
 function cellHtml(c){if(!c)return'';return `<b>${c.subj}</b><div class="teacher">${c.teacher}${c.foreign?' ●外師':''}${c.room?'<br>'+c.room:''}</div>`}
 function conflicts(){let bad=new Set(),seen={};
- (result?result.placed:[]).forEach(c=>{let k=c.teacher+'|'+c.day+'|'+c.period;
-  if(seen[k]){bad.add(k)}seen[k]=1;
-  if(c.room){let r=c.room+'|'+c.day+'|'+c.period;if(seen[r])bad.add(r);seen[r]=1}});
+ if(!result)return bad;
+ const fixedSet=new Set(FIXED.map(([cls,d,p,subj])=>cls+'|'+d+'|'+p+'|'+subj));
+ result.placed.forEach(c=>{
+  if(c.teacher!=='（固定活動）'){let k=c.teacher+'|'+c.day+'|'+c.period;
+   if(seen[k]){bad.add(seen[k]);bad.add(c)}else seen[k]=c;}
+  if(c.room){let r='room|'+c.room+'|'+c.day+'|'+c.period;
+   if(seen[r]){bad.add(seen[r]);bad.add(c)}else seen[r]=c;}
+  if(c.foreign){let f='foreign|'+c.day+'|'+c.period;
+   if(seen[f]){bad.add(seen[f]);bad.add(c)}else seen[f]=c;
+   if(![1,2,4].includes(c.day))bad.add(c);}
+  // 打鼓多班同節＝打鼓老師/場地衝堂
+  if(c.subj==='打鼓'){let k='drum|'+c.day+'|'+c.period;
+   if(seen[k]){bad.add(seen[k]);bad.add(c)}else seen[k]=c;}
+  // 固定課程（打鼓/創課/各語）被拖離固定時段
+  let g=GRADE[c.cls[0]];
+  let isFixedCourse=c.subj==='打鼓'||(c.subj==='科創學堂'&&g>=5)||(c.subj==='本土語'&&g>=2);
+  if(isFixedCourse&&!fixedSet.has(c.cls+'|'+c.day+'|'+c.period+'|'+c.subj))bad.add(c);
+ });
+ // 固定時段被其他課占用（固定課被拖走後留下的格子也標紅）
+ FIXED.forEach(([cls,d,p,subj])=>{let c=result.grid[cls+'|'+d+'|'+p];
+  if(c&&c.subj!==subj)bad.add(c);});
  return bad;}
 function tableFor(filter,title){
  let bad=conflicts();let h=`<h2>${title}</h2><table><tr><th>節\\星期</th>${['一','二','三','四','五'].map(d=>`<th>星期${d}</th>`).join('')}</tr>`;
  for(let p=1;p<=6;p++){h+=`<tr><th>第${p}節</th>`;
   for(let d=0;d<5;d++){let c=result?result.placed.find(x=>filter(x)&&x.day===d&&x.period===p):null;
-   let conf=c&&(bad.has(c.teacher+'|'+d+'|'+p)||(c.room&&bad.has(c.room+'|'+d+'|'+p)));
+   let conf=c&&bad.has(c);
    h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${conf?'conflict':''}" draggable="${!!c}" data-cls="${c?c.cls:''}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${cellHtml(c)}</td>`;}
   h+='</tr>';}
  return h+'</table><small>拖拉格子可交換微調，衝突會標紅。</small>';}
@@ -92,59 +110,14 @@ function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return
  let ad=a.day,ap=a.period;a.day=+dst.day;a.period=+dst.period;
  if(b){b.day=ad;b.period=ap}
  result.grid={};result.placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
- let iss=validate(result);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
+ let iss=validate(result,assignments);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
  localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));render();}
 
 function runCheck(){
  if(!result){alert('請先自動排課');return}
- const issues=[];const P=result.placed;const D='一二三四五';
- const add=(msg,cls,day,period)=>issues.push({msg,cls,day,period});
- // 1 老師同節兩班 / 2 教室衝堂 / 外師同節
- let seen={};
- P.forEach(c=>{
-  let k=c.teacher+'|'+c.day+'|'+c.period;
-  if(seen[k]&&c.teacher!=='（固定活動）')add(`👩‍🏫 老師衝堂：${c.teacher} 週${D[c.day]}第${c.period}節同時上 ${seen[k].cls} 與 ${c.cls}（${c.subj}）`,c.cls,c.day,c.period);
-  else seen[k]=c;
-  if(c.room){let r='room|'+c.room+'|'+c.day+'|'+c.period;
-   if(seen[r])add(`🏫 教室衝堂：${c.room} 週${D[c.day]}第${c.period}節 ${seen[r].cls} 與 ${c.cls} 同時使用`,c.cls,c.day,c.period);
-   else seen[r]=c;}
-  if(c.foreign){let f='foreign|'+c.day+'|'+c.period;
-   if(seen[f])add(`🌍 外師衝堂：週${D[c.day]}第${c.period}節 ${seen[f].cls} 與 ${c.cls} 同時需要外師`,c.cls,c.day,c.period);
-   else seen[f]=c;
-   // 5 外師時段與單雙週科目
-   if(![1,2,4].includes(c.day))add(`🌍 外師時段錯誤：${c.cls} ${c.subj} 排在週${D[c.day]}第${c.period}節，外師只在週二三五`,c.cls,c.day,c.period);
-   let g=GRADE[c.cls[0]];
-   let okSubj=g<=2?['生活']:g<=4?['健康']:['美勞','健康'];
-   if(!okSubj.includes(c.subj))add(`🌍 外師科目錯誤：${c.cls} 外師課是「${c.subj}」，應為${okSubj.join('或')}（單週低年級生活/高年級美勞、雙週中高年級健康）`,c.cls,c.day,c.period);
-  }
- });
- // 3 自然/美勞連堂被拆
- assignments.forEach(a=>{let[teacher,cls,subj,n,opt={}]=a;
-  if(!opt.double)return;
-  let cells=P.filter(c=>c.cls===cls&&c.subj===subj&&c.teacher===teacher);
-  let hasPair=cells.some(c=>cells.some(o=>o.day===c.day&&o.period===c.period+1&&c.period!==4));
-  if(cells.length>=2&&!hasPair)add(`🔗 連堂被拆：${cls} ${subj}（${teacher}）${cells.length}節沒有兩節連堂`,cls,cells[0].day,cells[0].period);
- });
- // 4 週二第5節固定
- CLASSES.forEach(cls=>{let c=P.find(x=>x.cls===cls&&x.day===1&&x.period===5);
-  let exp=GRADE[cls[0]]<=2?'樂活愛玩客':'綜合';
-  if(!c||c.subj!==exp)add(`📌 固定時段錯誤：${cls} 週二第5節應為「${exp}」，目前是「${c?c.subj:'空堂'}」`,cls,1,5);});
- // 6 低年級導師每天科任課
- CLASSES.filter(c=>GRADE[c[0]]<=2).forEach(cls=>{for(let d=0;d<5;d++){
-  let has=P.some(c=>c.cls===cls&&c.day===d&&c.teacher!==HOMEROOM[cls]);
-  if(!has)add(`🧑‍🏫 ${cls} 週${D[d]}導師整天無科任課（低年級導師每天至少一堂）`,cls,d,1);}});
- // 7 節數排滿（班級+科目；打鼓由生活節數抵扣）
- let exp={},got={};
- assignments.forEach(a=>{let k=a[1]+'|'+a[2];exp[k]=(exp[k]||0)+a[3]});
- P.forEach(c=>{let k=c.cls+'|'+c.subj;got[k]=(got[k]||0)+1});
- Object.keys(exp).forEach(k=>{let[cls,subj]=k.split('|');let g=got[k]||0;
-  if(subj==='生活')g+=(got[cls+'|打鼓']||0);
-  if(g<exp[k])add(`📚 節數未排滿：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);
-  if(g>exp[k])add(`📚 節數超出：${cls} ${subj} 應排 ${exp[k]} 節，實際 ${g} 節`,cls,0,1);});
- (result.unplaced||[]).forEach(t=>add(`📚 未排入：${t.cls} ${t.subj}（${t.teacher}）`,t.cls,0,1));
- // 顯示
+ const issues=checkAll(result,assignments);
  let panel=$('checkPanel');
- if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、自然教室無衝突、連堂完整、固定時段正確、外師時段正確、低年級導師每天有科任課、節數全數排滿。</div>';}
+ if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、打鼓/創課/各語固定時段正確、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、節數全數排滿。</div>';}
  else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
   issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
  panel.scrollIntoView({behavior:'smooth'});
