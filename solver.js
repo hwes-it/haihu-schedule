@@ -182,10 +182,20 @@ function solve(assignments,seed,resourceLocks){
      if(busy){
        let run=maxRunWith(busy,t.len===2?[p,p+1]:[p]);
        if(hardTeacher){if(run>=3)s+=200*(run-2);else if(run===2)s+=6;}
-       else{if(run>=3)s+=40*(run-2);else if(run===2)s+=2;}
+       else{if(run>=3)s+=90*(run-2);else if(run===2)s+=2;}
      }
      // 同科目同日避免重複（連堂除外）
      if(classDaySubj[t.cls+"|"+d+"|"+t.subj])s+=4;
+     // 中高年級導師不連續三節（硬性）：導師課最後補滿空堂，連續與否由科任課留下的空堂形狀決定。
+     // 上午第1-4節必須有科任/固定課落在第2或第3節打斷（只落第1或第4節仍會剩三節連續空堂給導師），
+     // 下午第5-7節必須至少一節科任/固定課打斷。科任排課時重獎「打斷」位置，導師課本身罰分無法改變空堂形狀。
+     if(GRADE[t.cls[0]]>=3&&t.teacher!==HR[t.cls]){
+       const nonHR=pp=>{let c=grid[key(t.cls,d,pp)];return c&&c.teacher!==HR[t.cls];};
+       if(p<=4){
+         if((p===2||p===3||(t.len===2&&p+1===3))&&!nonHR(2)&&!nonHR(3))s-=80;
+         else if(p===1||p===4)s+=15;
+       }else if(!nonHR(5)&&!nonHR(6)&&!nonHR(7))s-=80;
+     }
      // 低年級導師每天至少一堂科任：科任課優先補沒有科任的日子
      if(GRADE[t.cls[0]]<=2&&t.teacher!==HR[t.cls]){
        s+=classDaySpec[t.cls+"|"+d]?40:-20;
@@ -397,6 +407,38 @@ function improveConsecutive(result,assignments,resourceLocks){
   }
   if(!improved)break;
  }
+ // 貪婪交換卡在局部最佳且仍有導師連續三節（硬性）時：退火式隨機同班交換跳出，
+ // 允許暫時變差（但不接受新增其他衝堂，objective 每100分＝一個其他衝突），保留全程最佳解還原。
+ if(consecutiveRuns(result.placed,assignments).some(r=>r.level==="hard")){
+  const snapshot=()=>result.placed.map(c=>[c.day,c.period]);
+  const restore=snap=>{result.placed.forEach((c,i)=>{c.day=snap[i][0];c.period=snap[i][1];});rebuild();};
+  let bestSnap=snapshot(),bestObj=cur;
+  let rnd=mulberry(20261216);
+  const movableCells=()=>result.placed.filter(movable);
+  for(let step=0;step<3000;step++){
+   let hardRuns=consecutiveRuns(result.placed,assignments).filter(r=>r.level==="hard");
+   if(!hardRuns.length&&cur<100)break;
+   let pool=movableCells();
+   // 多半從連續三節的班級挑格交換，偶爾全域隨機
+   let focusCls=hardRuns.length?hardRuns[Math.floor(rnd()*hardRuns.length)].cells[0].cls:null;
+   let inCls=focusCls?pool.filter(c=>c.cls===focusCls):pool;
+   if(inCls.length<2)break;
+   let a=inCls[Math.floor(rnd()*inCls.length)];
+   let partners=inCls.filter(c=>c!==a&&c.teacher!==a.teacher);
+   if(!partners.length)continue;
+   let b=partners[Math.floor(rnd()*partners.length)];
+   let ad=a.day,ap=a.period;a.day=b.day;a.period=b.period;b.day=ad;b.period=ap;rebuild();
+   let obj=objective(result);
+   let temp=12*(1-step/3000)+0.5; // 退火溫度（objective單位：硬連續一處=10）
+   if(obj<cur||(obj-cur<100&&rnd()<Math.exp(-(obj-cur)/temp))){
+     cur=obj;
+     if(obj<bestObj){bestObj=obj;bestSnap=snapshot();}
+   }else{
+     let bd=a.day,bp=a.period;a.day=b.day;a.period=b.period;b.day=bd;b.period=bp;rebuild();
+   }
+  }
+  restore(bestSnap);cur=bestObj;
+ }
  return result;
 }
 function autoSchedule(assignments,tries=300,resourceLocks){
@@ -413,6 +455,14 @@ function autoSchedule(assignments,tries=300,resourceLocks){
    best.issues=validate(best.result,assignments,resourceLocks);
    best.warnings=validateWarnings(best.result,assignments);
    best.score=best.result.unplaced.length*10000+best.issues.length*100+best.warnings.length;
+ }
+ // 修復後仍有硬性問題（含導師連續三節）：換種子再排並修復，直到硬性歸零或達上限，避免單一局部最佳卡死
+ for(let round=0;best&&best.issues.length>0&&round<8;round++){
+   let r=repair(solve(assignments,900001+round*104729,resourceLocks),resourceLocks);
+   improveConsecutive(r,assignments,resourceLocks);
+   let iss=validate(r,assignments,resourceLocks),warns=validateWarnings(r,assignments);
+   let score=r.unplaced.length*10000+iss.length*100+warns.length;
+   if(score<best.score)best={result:r,issues:iss,warnings:warns,score};
  }
  return best;
 }
