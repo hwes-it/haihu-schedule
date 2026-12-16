@@ -16,6 +16,8 @@ th{background:#e0f2fe}
 td.cell{cursor:grab;border-radius:6px}
 td.conflict{background:#fecaca!important;outline:2px solid #dc2626}
 td.fixed{background:#fef3c7}
+td.resource{outline:3px solid #7c3aed;outline-offset:-3px;background:#ede9fe}
+.reslock{font-size:12px;color:#6d28d9;font-weight:bold}
 .teacher{font-size:12px;color:#475569}
 .tabs button{background:#e2e8f0;color:#1e293b}.tabs button.on{background:#0284c7;color:#fff}
 #issues{color:#b91c1c;white-space:pre-line}
@@ -37,7 +39,7 @@ small{color:#64748b}
 <button style="background:#7c3aed" onclick="document.getElementById('importFile').click()">📂 匯入備份</button>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
 <span id="status"></span>
-<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、打鼓/創課/各語固定時段、四年級週四游泳（第2節體育、第3/4節導師課）。</small></div>
+<div><small>規則：一天7節（上午4節、下午第5-7節；低年級僅週二下午、中年級週一二四下午、高年級週一二四五下午）、週二第5節全校固定、外師週二三五、自然/美勞連堂、自然教室不衝堂、低年級導師每天科任課、四年級週四游泳（第2節體育、第3/4節導師課）、音樂課固定星期三四五上午。先綁定：創客（創課）、音樂特色課（週一第2節始3甲乙合班、4甲乙合班、4丙；週二第2節始1甲、1乙丙合班、2甲乙合班）、本土語、資源班（「資源班先排」頁籤先輸入抽離鎖定，自動排課科任課避開、該格保留導師課）。</small></div>
 <div id="issues"></div><div id="checkPanel"></div>
 </div>
 <div class="card tabs">
@@ -45,6 +47,7 @@ small{color:#64748b}
 <button id="tabTeacher" onclick="setView('teacher')">各老師課表</button>
 <button id="tabAll" onclick="setView('all')">全校總表</button>
 <button id="tabData" onclick="setView('data')">教師任教資料（可編輯）</button>
+<button id="tabResource" onclick="setView('resource')">🔒 資源班先排</button>
 <select id="picker" onchange="render()"></select>
 </div>
 <div class="card gridwrap" id="view"></div>
@@ -53,31 +56,39 @@ small{color:#64748b}
 <script>
 let assignments=JSON.parse(localStorage.getItem('haihu-schedule-assignments')||'null')||ASSIGNMENTS;
 // 7節制遷移（舊6節制存檔）：各班節數補到低23/中29/高32，舊課表清除需重新自動排課
-if(localStorage.getItem('haihu-schedule-version')!=='2'){
+if(!['2','3'].includes(localStorage.getItem('haihu-schedule-version'))){
  const target=c=>GRADE[c[0]]<=2?23:GRADE[c[0]]<=4?29:32;
  CLASSES.forEach(cls=>{let total=assignments.filter(a=>a[1]===cls).reduce((s,a)=>s+a[3],0);
   let adds=GRADE[cls[0]]<=2?[['黃俊銘',cls,'健康',1]]:GRADE[cls[0]]===5?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'Yu眾不同',1]]:GRADE[cls[0]]===6?[[HOMEROOM[cls],cls,'神機妙算',1],[HOMEROOM[cls],cls,'飛閱時空',1]]:[];
   adds.forEach(a=>{if(total<target(cls)){assignments.push(a);total+=a[3];}});});
  localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments));
  localStorage.removeItem('haihu-schedule-result');
- localStorage.setItem('haihu-schedule-version','2');
 }
+if(localStorage.getItem('haihu-schedule-version')!=='3'){
+ // 綁定規則更新（音樂特色課合班時段、音樂課週三四五上午、資源班先排）：舊課表清除，請重新自動排課
+ localStorage.removeItem('haihu-schedule-result');
+ localStorage.setItem('haihu-schedule-version','3');
+}
+let resourceLocks=[];
+try{resourceLocks=normLocks(JSON.parse(localStorage.getItem('haihu-schedule-resource-locks')||'[]'))}catch(e){resourceLocks=[]}
+function saveLocks(){localStorage.setItem('haihu-schedule-resource-locks',JSON.stringify(resourceLocks))}
+function lockAt(cls,d,p){return resourceLocks.find(l=>l.cls===cls&&l.day===d&&l.period===p)}
 let result=null,view='class';
 const $=id=>document.getElementById(id);
 function teachers(){return[...new Set(assignments.map(a=>a[0]))]}
-function setView(v){view=v;['Class','Teacher','All','Data'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
+function setView(v){view=v;['Class','Teacher','All','Data','Resource'].forEach(x=>$('tab'+x).classList.toggle('on',x.toLowerCase()===v));fillPicker();render()}
 
 function fillPicker(){let p=$('picker');p.innerHTML='';
  let items=view==='class'?CLASSES:view==='teacher'?teachers():[];
  items.forEach(x=>{let o=document.createElement('option');o.value=o.textContent=x;p.appendChild(o)});
  p.style.display=items.length?'':'none';}
 function runAuto(){$('status').textContent='排課中…';
- setTimeout(()=>{let b=autoSchedule(assignments,300);result=b.result;
+ setTimeout(()=>{let b=autoSchedule(assignments,300,resourceLocks);result=b.result;
   $('status').textContent=`已排 ${result.placed.length} 節，未排 ${result.unplaced.length} 節`;
   $('issues').textContent=b.issues.length?('⚠ '+b.issues.join('\n')):'✅ 無衝突';
   localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));
   render();},50);}
-function cellHtml(c){if(!c)return'';return `<b>${c.subj}</b><div class="teacher">${c.teacher}${c.foreign?' ●外師':''}${c.room?'<br>'+c.room:''}</div>`}
+function cellHtml(c){if(!c)return'';let lk=lockAt(c.cls,c.day,c.period);return `<b>${normSubj(c.subj)}</b><div class="teacher">${c.teacher}${c.foreign?' ●外師':''}${c.room?'<br>'+c.room:''}</div>${lk?'<div class="reslock">🔒資源班抽離</div>':''}`}
 function conflicts(){let bad=new Set(),seen={};
  if(!result)return bad;
  const fixedSet=new Set(FIXED.map(([cls,d,p,subj])=>cls+'|'+d+'|'+p+'|'+subj));
@@ -89,17 +100,24 @@ function conflicts(){let bad=new Set(),seen={};
   if(c.foreign){let f='foreign|'+c.day+'|'+c.period;
    if(seen[f]){bad.add(seen[f]);bad.add(c)}else seen[f]=c;
    if(![1,2,4].includes(c.day))bad.add(c);}
-  // 打鼓多班同節＝打鼓老師/場地衝堂
-  if(c.subj==='打鼓'){let k='drum|'+c.day+'|'+c.period;
-   if(seen[k]){bad.add(seen[k]);bad.add(c)}else seen[k]=c;}
-  // 固定課程（打鼓/創課/各語）被拖離固定時段
+  // 音樂課固定星期三、四、五上午
+  if(c.subj==='音樂'&&(![2,3,4].includes(c.day)||c.period>4))bad.add(c);
+  // 資源班抽離鎖定格排了科任課
+  if(lockAt(c.cls,c.day,c.period)&&c.teacher!==HOMEROOM[c.cls])bad.add(c);
+  // 固定課程（音樂特色課/創客/本土語）被拖離固定時段
   let g=GRADE[c.cls[0]];
-  let isFixedCourse=c.subj==='打鼓'||(c.subj==='科創學堂'&&g>=5)||(c.subj==='本土語'&&g>=2);
-  if(isFixedCourse&&!fixedSet.has(c.cls+'|'+c.day+'|'+c.period+'|'+c.subj))bad.add(c);
+  let isFixedCourse=normSubj(c.subj)===FEATURE||(c.subj==='科創學堂'&&g>=5)||(c.subj==='本土語'&&g>=2);
+  if(isFixedCourse&&!fixedSet.has(c.cls+'|'+c.day+'|'+c.period+'|'+normSubj(c.subj)))bad.add(c);
  });
  // 固定時段被其他課占用（固定課被拖走後留下的格子也標紅）
  FIXED.forEach(([cls,d,p,subj])=>{let c=result.grid[cls+'|'+d+'|'+p];
-  if(c&&c.subj!==subj)bad.add(c);});
+  if(c&&normSubj(c.subj)!==subj)bad.add(c);});
+ // 音樂特色課同節非綁定合班組合
+ let feat={},allowed={};
+ FIXED.filter(([cls,d,p,subj])=>subj===FEATURE).forEach(([cls,d,p])=>{let k=d+'|'+p;(allowed[k]=allowed[k]||[]).push(cls)});
+ result.placed.filter(c=>normSubj(c.subj)===FEATURE).forEach(c=>{let k=c.day+'|'+c.period;(feat[k]=feat[k]||[]).push(c)});
+ Object.entries(feat).forEach(([k,list])=>{
+  if(list.length>1&&list.map(c=>c.cls).sort().join(',')!==(allowed[k]||[]).slice().sort().join(','))list.forEach(c=>bad.add(c));});
  result.placed.forEach(c=>{if(!isSlot(c.cls,c.day,c.period))bad.add(c);});
  // 四年級週四游泳課：第2節體育、第3/4節導師課，拖離即標紅
  result.placed.forEach(c=>{
@@ -115,7 +133,7 @@ function tableFor(filter,title,clsName){
    let conf=c&&bad.has(c);
    let clsOfCell=clsName||(c?c.cls:'');
    let off=clsOfCell&&!isSlot(clsOfCell,d,p);
-   h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${conf?'conflict':''}" style="${off&&!c?'background:#f1f5f9;color:#94a3b8':''}" draggable="${!!c}" data-cls="${c?c.cls:clsOfCell}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${c?cellHtml(c):(off?'—':'')}</td>`;}
+   h+=`<td id="cell-${c?c.cls:'x'}-${d}-${p}" class="cell ${c&&c.fixed?'fixed':''} ${clsOfCell&&lockAt(clsOfCell,d,p)?'resource':''} ${conf?'conflict':''}" style="${off&&!c?'background:#f1f5f9;color:#94a3b8':''}" draggable="${!!c}" data-cls="${c?c.cls:clsOfCell}" data-day="${d}" data-period="${p}" ondragover="event.preventDefault()" ondrop="dropCell(event)" ondragstart="dragCell(event)">${c?cellHtml(c):(off?'—':'')}</td>`;}
   h+='</tr>';}
  return h+'</table><small>拖拉格子可交換微調，衝突會標紅。</small>';}
 let dragSrc=null;
@@ -129,14 +147,14 @@ function dropCell(e){let dst=e.currentTarget.dataset;if(!dragSrc||!result)return
  let ad=a.day,ap=a.period;a.day=+dst.day;a.period=+dst.period;
  if(b){b.day=ad;b.period=ap}
  result.grid={};result.placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
- let iss=validate(result,assignments);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
+ let iss=validate(result,assignments,resourceLocks);$('issues').textContent=iss.length?('⚠ '+iss.join('\n')):'✅ 無衝突';
  localStorage.setItem('haihu-schedule-result',JSON.stringify(result.placed));render();}
 
 function runCheck(){
  if(!result){alert('請先自動排課');return}
- const issues=checkAll(result,assignments);
+ const issues=checkAll(result,assignments,resourceLocks);
  let panel=$('checkPanel');
- if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、打鼓/創課/各語固定時段正確、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
+ if(!issues.length){panel.innerHTML='<div class="checkok">✅ 全校衝堂核對完成：所有老師無衝堂、創客、音樂特色課、本土語、資源班先綁定正確、音樂課週三四五上午、自然教室無衝突、連堂完整、週二第5節固定、外師時段正確、低年級導師每天有科任課、四年級週四游泳規則正確、節數全數排滿。</div>';}
  else{panel.innerHTML='<div class="checkbad"><b style="color:#b91c1c">⚠ 核對發現 '+issues.length+' 個問題（點項目跳到該班該格）：</b>'+
   issues.map((it,i)=>`<button class="checkitem" onclick="jumpTo('${it.cls}',${it.day},${it.period})">${i+1}. ${it.msg}</button>`).join('')+'</div>';}
  panel.scrollIntoView({behavior:'smooth'});
@@ -149,6 +167,18 @@ function jumpTo(cls,day,period){
 }
 
 function render(){
+ if(view==='resource'){
+  let dayOpts=['一','二','三','四','五'].map((d,i)=>`<option value="${i}">星期${d}</option>`).join('');
+  let clsOpts=CLASSES.map(c=>`<option>${c}</option>`).join('');
+  let perOpts=[1,2,3,4,5,6,7].map(p=>`<option value="${p}">第${p}節</option>`).join('');
+  let h='<h2>🔒 資源班先排（抽離鎖定）</h2><p>每年先等資源班排好再排全校課：在這裡逐筆輸入資源班抽離的班級、星期、節次先綁定。自動排課時科任課會避開鎖定格，該格保留該班導師課（優先國語／數學）；拖拉或核對時若鎖定格排了科任課會標紅並列入衝突清單。資料存這台瀏覽器，匯出備份會一併包含。改完請重新按「自動排課」。</p>';
+  h+=`<div>班級 <select id="lockCls">${clsOpts}</select> 星期 <select id="lockDay">${dayOpts}</select> 節次 <select id="lockPeriod">${perOpts}</select> 備註 <input id="lockNote" placeholder="例：國語抽離（可不填）"> <button onclick="addLock()">＋新增鎖定</button></div>`;
+  if(resourceLocks.length){
+   h+='<table style="margin-top:12px"><tr><th>班級</th><th>星期</th><th>節次</th><th>備註</th><th></th></tr>';
+   resourceLocks.forEach((l,i)=>{h+=`<tr><td>${l.cls}</td><td>星期${'一二三四五'[l.day]}</td><td>第${l.period}節</td><td>${(l.note||'').replace(/</g,'&lt;')}</td><td><button onclick="delLock(${i})">刪除</button></td></tr>`});
+   h+='</table><p>共 '+resourceLocks.length+' 筆鎖定。</p>';
+  }else h+='<p>目前沒有資源班鎖定。輸入後再自動排課，全校課表會避開這些格子的科任課。</p>';
+  $('view').innerHTML=h;return;}
  if(view==='data'){let h='<h2>教師任教資料</h2><table><tr><th>老師</th><th>班級</th><th>科目</th><th>節數</th><th></th></tr>';
   assignments.forEach((a,i)=>{h+=`<tr><td><input value="${a[0]}" onchange="editA(${i},0,this.value)"></td><td><input value="${a[1]}" onchange="editA(${i},1,this.value)"></td><td><input value="${a[2]}" onchange="editA(${i},2,this.value)"></td><td><input type="number" value="${a[3]}" style="width:60px" onchange="editA(${i},3,this.value)"></td><td><button onclick="delA(${i})">刪除</button></td></tr>`});
   h+='</table><button onclick="addA()">＋新增任教</button>';$('view').innerHTML=h;return;}
@@ -161,19 +191,30 @@ function editA(i,k,v){assignments[i][k]=k===3?+v:v;saveA()}
 function delA(i){assignments.splice(i,1);saveA();render()}
 function addA(){assignments.push(['新老師','一甲','國語',1]);saveA();render()}
 function saveA(){localStorage.setItem('haihu-schedule-assignments',JSON.stringify(assignments))}
-function resetData(){localStorage.removeItem('haihu-schedule-assignments');assignments=ASSIGNMENTS;alert('已還原建入資料，請重新自動排課');}
+function addLock(){
+ let cls=$('lockCls').value,day=+$('lockDay').value,period=+$('lockPeriod').value,note=$('lockNote').value.trim();
+ if(!isSlot(cls,day,period)){alert(cls+' 星期'+'一二三四五'[day]+'第'+period+'節不是上課時段，不能鎖定');return}
+ if(lockAt(cls,day,period)){alert('這一格已經鎖定了');return}
+ resourceLocks.push({cls,day,period,note});
+ resourceLocks.sort((a,b)=>CLASSES.indexOf(a.cls)-CLASSES.indexOf(b.cls)||a.day-b.day||a.period-b.period);
+ saveLocks();render();
+ $('status').textContent='已新增資源班鎖定：'+cls+' 星期'+'一二三四五'[day]+'第'+period+'節，請重新自動排課';}
+function delLock(i){resourceLocks.splice(i,1);saveLocks();render();
+ $('status').textContent='已刪除資源班鎖定，請重新自動排課';}
+function resetData(){localStorage.removeItem('haihu-schedule-assignments');assignments=ASSIGNMENTS;alert('已還原建入資料（資源班鎖定保留），請重新自動排課');}
 function exportExcel(){if(!result){alert('請先自動排課');return}
  let wb=XLSX.utils.book_new();
  CLASSES.forEach(cls=>{let rows=[['節','星期一','星期二','星期三','星期四','星期五']];
-  for(let p=1;p<=7;p++){let r=['第'+p+'節'];for(let d=0;d<5;d++){let c=result.placed.find(x=>x.cls===cls&&x.day===d&&x.period===p);r.push(c?c.subj+'（'+c.teacher+'）':'')}rows.push(r)}
+  for(let p=1;p<=7;p++){let r=['第'+p+'節'];for(let d=0;d<5;d++){let c=result.placed.find(x=>x.cls===cls&&x.day===d&&x.period===p);r.push(c?normSubj(c.subj)+'（'+c.teacher+'）'+(lockAt(cls,d,p)?'【資源班抽離】':''):'')}rows.push(r)}
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),cls);});
- let rows=[['班級','星期','節','科目','老師','教室']];
- result.placed.forEach(c=>rows.push([c.cls,'星期'+'一二三四五'[c.day],c.period,c.subj,c.teacher,c.room]));
+ let rows=[['班級','星期','節','科目','老師','教室','資源班抽離']];
+ result.placed.forEach(c=>rows.push([c.cls,'星期'+'一二三四五'[c.day],c.period,normSubj(c.subj),c.teacher,c.room,lockAt(c.cls,c.day,c.period)?'🔒':'']));
  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'全校總表');
  XLSX.writeFile(wb,'海湖國小課表.xlsx');}
 function exportBackup(){
- let data={app:'haihu-schedule',version:1,exportedAt:new Date().toISOString(),
+ let data={app:'haihu-schedule',version:2,exportedAt:new Date().toISOString(),
   assignments:assignments,
+  resourceLocks:resourceLocks,
   result:result?result.placed:null,
   settings:{view:view}};
  let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
@@ -191,23 +232,27 @@ function importBackup(input){
   if(!data||data.app!=='haihu-schedule'||!Array.isArray(data.assignments)||!data.assignments.length
      ||data.assignments.some(a=>!Array.isArray(a)||a.length<4||typeof a[0]!=='string'||typeof a[1]!=='string'||typeof a[2]!=='string'||isNaN(+a[3]))){
    alert('匯入失敗：檔案格式不正確，不是海湖排課系統的備份');return}
+  if(data.resourceLocks!=null&&(!Array.isArray(data.resourceLocks)
+     ||data.resourceLocks.some(l=>!l||!CLASSES.includes(l.cls)||!(l.day>=0&&l.day<=4)||!(l.period>=1&&l.period<=7)))){
+   alert('匯入失敗：備份中的資源班鎖定資料格式不正確');return}
   if(data.result!=null&&(!Array.isArray(data.result)
      ||data.result.some(c=>!c||typeof c.cls!=='string'||typeof c.subj!=='string'||typeof c.teacher!=='string'||!(c.day>=0&&c.day<=4)||!(c.period>=1&&c.period<=7)))){
    alert('匯入失敗：備份中的課表資料格式不正確');return}
   let when=data.exportedAt?new Date(data.exportedAt).toLocaleString('zh-TW'):'未知時間';
-  if(!confirm('確定匯入備份？\n備份時間：'+when+'\n教師任教資料 '+data.assignments.length+' 筆'+(data.result?'、課表 '+data.result.length+' 節':'、無課表')+'\n目前這台的資料會被覆蓋。'))return;
+  if(!confirm('確定匯入備份？\n備份時間：'+when+'\n教師任教資料 '+data.assignments.length+' 筆、資源班鎖定 '+((data.resourceLocks||[]).length)+' 筆'+(data.result?'、課表 '+data.result.length+' 節':'、無課表')+'\n目前這台的資料會被覆蓋。'))return;
   assignments=data.assignments;saveA();
-  if(data.result){let placed=data.result;result={placed,unplaced:[],grid:{}};
+  resourceLocks=normLocks(data.resourceLocks||[]);saveLocks();
+  if(data.result){let placed=data.result.map(c=>({...c,subj:normSubj(c.subj)}));result={placed,unplaced:[],grid:{}};
    placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
    localStorage.setItem('haihu-schedule-result',JSON.stringify(placed));}
   else{result=null;localStorage.removeItem('haihu-schedule-result');}
   $('issues').textContent='';$('checkPanel').innerHTML='';
-  $('status').textContent='✅ 備份匯入完成：任教資料 '+assignments.length+' 筆'+(result?'、課表 '+result.placed.length+' 節':'');
+  $('status').textContent='✅ 備份匯入完成：任教資料 '+assignments.length+' 筆、資源班鎖定 '+resourceLocks.length+' 筆'+(result?'、課表 '+result.placed.length+' 節':'');
   setView('class');};
  reader.readAsText(f);}
 fillPicker();
 let saved=localStorage.getItem('haihu-schedule-result');
-if(saved){let placed=JSON.parse(saved);result={placed,unplaced:[],grid:{}};placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
+if(saved){let placed=JSON.parse(saved).map(c=>({...c,subj:normSubj(c.subj)}));result={placed,unplaced:[],grid:{}};placed.forEach(c=>result.grid[c.cls+'|'+c.day+'|'+c.period]=c);
  $('status').textContent='已載入上次課表 '+placed.length+' 節';}
 render();
 </script></body></html>
